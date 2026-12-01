@@ -510,6 +510,13 @@ func TestClientConnectionRefused(t *testing.T) {
 	if perr := classify(err); perr.Code != pluginapi.E_UPSTREAM {
 		t.Fatalf("错误码=%s，期望 E_UPSTREAM", perr.Code)
 	}
+	// 普通连接失败（拒绝/不可达）文案保持原样，不得混入超时文案。
+	if !strings.Contains(err.Error(), "连接 Redis") || !strings.Contains(err.Error(), "失败") {
+		t.Fatalf("连接失败文案被改写：%v", err)
+	}
+	if strings.Contains(err.Error(), "操作超时") {
+		t.Fatalf("连接失败被误判为超时：%v", err)
+	}
 }
 
 // TestNoSubprocessClient 静态断言执行面不引用 os/exec：

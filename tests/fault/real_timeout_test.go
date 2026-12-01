@@ -5,7 +5,8 @@
 // timeout_s=1 设置读写截止时间，到点必须返回可读 E_UPSTREAM 并断开连接。
 //
 // 取证四层：
-//   - 方法级：redisop.Call 返回 E_UPSTREAM（含原生 i/o timeout 原文）且无结果体；
+//   - 方法级：redisop.Call 返回 E_UPSTREAM（统一超时文案「操作超时（1s）」+「已断开
+//     Redis 连接」+ 可操作提示 timeout_s，并保留原生 i/o timeout 原文）且无结果体；
 //   - 时序级：调用在最小生产整秒（1s）到点返回、远早于替身的 5s 回复；返回时替身
 //     仍存活（超时不是测试杀进程伪装的），且替身始终没有发出回复；
 //   - 连接级：替身观察到客户端 EOF——证明生产真的「到点断开连接」而不是挂住；
@@ -59,8 +60,8 @@ const (
 )
 
 // TestRealTimeoutReadableFailure 真实超时：慢上游真实子进程 5s 才回复，生产客户端
-// 按 timeout_s=1 到点返回 E_UPSTREAM + 原生 i/o timeout 原文，无结果体；连接被主动
-// 断开且替身进程被回收。
+// 按 timeout_s=1 到点返回 E_UPSTREAM + 统一超时文案（操作超时（1s）/已断开 Redis 连接/
+// timeout_s 提示 + 原生 i/o timeout 原文），无结果体；连接被主动断开且替身进程被回收。
 func TestRealTimeoutReadableFailure(t *testing.T) {
 	redisRequireRealFault(t)
 	binary, err := os.Executable()
@@ -129,8 +130,10 @@ func TestRealTimeoutReadableFailure(t *testing.T) {
 	if perr.Code != pluginapi.E_UPSTREAM {
 		t.Fatalf("错误码=%q，期望 %q（message=%q）", perr.Code, pluginapi.E_UPSTREAM, perr.Message)
 	}
-	if !strings.Contains(perr.Message, "INFO 失败") {
-		t.Fatalf("错误信息 %q 未标明 INFO 失败（不是命令级超时路径）", perr.Message)
+	for _, want := range []string{"操作超时（1s）", "已断开 Redis 连接", "timeout_s"} {
+		if !strings.Contains(perr.Message, want) {
+			t.Fatalf("错误信息 %q 未含统一超时文案片段 %q", perr.Message, want)
+		}
 	}
 	if !strings.Contains(perr.Message, "i/o timeout") && !strings.Contains(perr.Message, "timed out") {
 		t.Fatalf("错误信息 %q 未含原生超时原文（i/o timeout / timed out）", perr.Message)

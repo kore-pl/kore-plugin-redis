@@ -1,7 +1,7 @@
 {
   "id": "redis",
   "name": "Redis 管理插件",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -45,5 +45,5 @@
     "data",
     "ops"
   ],
-  "size_bytes": 1520442
+  "size_bytes": 1521309
 }

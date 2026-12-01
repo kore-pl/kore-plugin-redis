@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.2 — 2026-12-01
+
+### Fix / 错误文案（patch）
+
+- fix: 超时路径统一接线 `timeoutError(d)`——命令读写 deadline、TCP 建连超时、`AUTH` / `SELECT` 超时一律返回 `E_UPSTREAM`，文案为「操作超时（<实际生效时长>），已断开 Redis 连接」+ 可操作提示（检查网络连通性与 Redis 负载，或调大实例配置项 `timeout_s` 后重试），并附底层错误原文；`OpError` 增加 `Unwrap`，底层 `os.ErrDeadlineExceeded` 可被 `errors.Is` 检出（不吞底错）。
+- fix: 普通连接失败（拒绝 / 不可达 / 认证失败 / 选库失败）文案保持不变，不混入超时文案。
+- test: 新增超时单测——假连接验证命令超时文案「操作超时（2s）」与 `errors.Is` 底错；真实 TCP 静默上游验证 `timeout_s=1` 到点返回统一文案（时长取自实际生效值）；连接拒绝用例补文案回归断言。真实故障用例断言同步统一文案，保留原生 `i/o timeout`、断开与进程回收断言。
+- chore: 版本 0.6.2（`info.json` / `manifest.json` 同步）。
+
 ## v0.6.1 (oss-standard) — 2026-11-25
 
 ### Docs / 配置（patch）

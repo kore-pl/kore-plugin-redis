@@ -38,22 +38,40 @@ func encodeCommand(args ...string) []byte {
 
 // respConn 是一条 Redis 连接的 RESP 读写器。
 type respConn struct {
-	conn net.Conn
-	br   *bufio.Reader
-	bw   *bufio.Writer
+	conn    net.Conn
+	br      *bufio.Reader
+	bw      *bufio.Writer
+	timeout time.Duration
 }
 
-// newRespConn 包装底层连接。
-func newRespConn(conn net.Conn) *respConn {
+// newRespConn 包装底层连接；timeout 为本连接实际生效的读写截止时长（用于超时文案）。
+func newRespConn(conn net.Conn, timeout time.Duration) *respConn {
 	return &respConn{
-		conn: conn,
-		br:   bufio.NewReaderSize(conn, 32*1024),
-		bw:   bufio.NewWriterSize(conn, 32*1024),
+		conn:    conn,
+		br:      bufio.NewReaderSize(conn, 32*1024),
+		bw:      bufio.NewWriterSize(conn, 32*1024),
+		timeout: timeout,
 	}
 }
 
 // Close 关闭连接。
 func (c *respConn) Close() error { return c.conn.Close() }
+
+// classifyTimeout 把底层网络超时统一接 timeoutError（含实际时长与底错），
+// 其余错误原样返回；已是执行面错误时不再二次包装。
+func (c *respConn) classifyTimeout(err error) error {
+	if err == nil {
+		return nil
+	}
+	var op *OpError
+	if errors.As(err, &op) {
+		return err
+	}
+	if !isTimeoutError(err) {
+		return err
+	}
+	return timeoutError(c.timeout, err)
+}
 
 // send 写入一条命令但不刷新，供 pipeline 批量发送。
 // 传输面白名单：命令名与危险子命令必须在 whitelist.go 的枚举内，否则本地拒绝、
@@ -63,16 +81,22 @@ func (c *respConn) send(args ...string) error {
 		return err
 	}
 	if _, err := c.bw.Write(encodeCommand(args...)); err != nil {
-		return err
+		return c.classifyTimeout(err)
 	}
 	return nil
 }
 
 // flush 把已写入的命令一次性发给服务端。
-func (c *respConn) flush() error { return c.bw.Flush() }
+func (c *respConn) flush() error { return c.classifyTimeout(c.bw.Flush()) }
 
-// readReply 读取一条完整 RESP 回复。
+// readReply 读取一条完整 RESP 回复；网络超时统一映射为 timeoutError。
 func (c *respConn) readReply() (any, error) {
+	reply, err := c.readReplyValue()
+	return reply, c.classifyTimeout(err)
+}
+
+// readReplyValue 读取一条完整 RESP 回复（不做超时文案归一，供 readReply 包装）。
+func (c *respConn) readReplyValue() (any, error) {
 	line, err := c.readLine()
 	if err != nil {
 		return nil, err
@@ -209,17 +233,23 @@ func (c *Client) dial(instance InstanceConfig) (*respConn, error) {
 	addr := instance.Addr()
 	raw, err := net.DialTimeout("tcp", addr, connectTimeout)
 	if err != nil {
+		if isTimeoutError(err) {
+			return nil, timeoutError(connectTimeout, err)
+		}
 		return nil, opErrorf(pluginapi.E_UPSTREAM, "连接 Redis %s 失败: %s", addr, sanitizeSecrets(err.Error(), password))
 	}
 	if err := raw.SetDeadline(time.Now().Add(commandTimeout)); err != nil {
 		_ = raw.Close()
 		return nil, opErrorf(pluginapi.E_INTERNAL, "设置 Redis 连接超时失败: %v", err)
 	}
-	conn := newRespConn(raw)
+	conn := newRespConn(raw, commandTimeout)
 	if password != "" {
 		reply, err := conn.do("AUTH", password)
 		if err != nil {
 			_ = conn.Close()
+			if isTimeoutError(err) {
+				return nil, err
+			}
 			return nil, opErrorf(pluginapi.E_UPSTREAM, "Redis 认证失败: %s", sanitizeSecrets(err.Error(), password))
 		}
 		if text, ok := asString(reply); !ok || text != "OK" {
@@ -231,6 +261,9 @@ func (c *Client) dial(instance InstanceConfig) (*respConn, error) {
 		reply, err := conn.do("SELECT", strconv.Itoa(instance.DB))
 		if err != nil {
 			_ = conn.Close()
+			if isTimeoutError(err) {
+				return nil, err
+			}
 			return nil, opErrorf(pluginapi.E_UPSTREAM, "选择数据库 %d 失败: %s",
 				instance.DB, sanitizeSecrets(err.Error(), password))
 		}

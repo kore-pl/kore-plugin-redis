@@ -39,7 +39,7 @@ func TestReadReplyTypes(t *testing.T) {
 		{"*0\r\n", []any{}, false},
 	}
 	for _, c := range cases {
-		conn := newRespConn(nopConn{})
+		conn := newRespConn(nopConn{}, 5*time.Second)
 		conn.br = bufio.NewReader(strings.NewReader(c.payload))
 		got, err := conn.readReply()
 		if c.wantErr {
@@ -68,7 +68,7 @@ func TestReadReplyMalformed(t *testing.T) {
 		"*2\r\n$3\r\nfoo\r\n",
 	}
 	for _, payload := range cases {
-		conn := newRespConn(nopConn{})
+		conn := newRespConn(nopConn{}, 5*time.Second)
 		conn.br = bufio.NewReader(strings.NewReader(payload))
 		if _, err := conn.readReply(); err == nil {
 			t.Fatalf("%q 应解析失败", payload)
@@ -78,7 +78,7 @@ func TestReadReplyMalformed(t *testing.T) {
 
 // TestReadReplyLimits bulk/数组长度超限时拒绝，避免恶意服务撑爆内存。
 func TestReadReplyLimits(t *testing.T) {
-	conn := newRespConn(nopConn{})
+	conn := newRespConn(nopConn{}, 5*time.Second)
 	conn.br = bufio.NewReader(strings.NewReader("$999999999\r\n"))
 	if _, err := conn.readReply(); err == nil {
 		t.Fatal("超大 bulk 长度应被拒绝")
