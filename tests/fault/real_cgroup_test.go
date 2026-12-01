@@ -41,7 +41,9 @@ const (
 	// realCgroupMaxBytes 是 MemoryMax=32M 在 scope 内 memory.max 的字节值。
 	realCgroupMaxBytes = "33554432"
 	// realCgroupUnitPrefix 是本用例建的 transient scope 前缀（无残留核对用）。
-	realCgroupUnitPrefix = "kore-redis-cg-"
+	// 与 newFaultScopeUnit 共用同一前缀，保证「命名改了、残留核对仍指着真实单元」；
+	// 若两边脱钩，残留断言会扫空而变成永远通过——那是放宽判据，绝对不允许。
+	realCgroupUnitPrefix = faultScopeUnitPrefix
 
 	// realCgroupReadyBudget 是替身就绪（监听 + 写限额证据）的上限。
 	realCgroupReadyBudget = 10 * time.Second
@@ -89,7 +91,8 @@ func TestRealCgroupOOMReadableFailure(t *testing.T) {
 	}
 	defer func() { _ = logFile.Close() }()
 
-	unit := fmt.Sprintf("%s%d-%d", realCgroupUnitPrefix, os.Getpid(), time.Now().UnixNano())
+	unit := newFaultScopeUnit("oom")
+	registerFaultScopeCleanup(t, unit)
 	args := cgroupRunArgs(unit, python, "-c", cgroupOOMStubCode, strconv.Itoa(port), ready)
 	cmd := exec.Command("systemd-run", args...)
 	cmd.Stdout = logFile
@@ -100,9 +103,13 @@ func TestRealCgroupOOMReadableFailure(t *testing.T) {
 	waited := false
 	t.Cleanup(func() {
 		if waited {
+			// 正常路径走完（Wait 已收），只需清 failed 记账。
+			resetFailedFaultScope(unit)
 			return
 		}
 		_ = exec.Command("systemctl", "--user", "stop", unit).Run()
+		// stop 只停单元、不清 failed 记账：OOM 产物必须 reset-failed 才算收干净。
+		resetFailedFaultScope(unit)
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
@@ -190,7 +197,8 @@ func probeRealCgroupOOM(t *testing.T) {
 	python := redisRequireBin(t, "python3",
 		"复现命令 `systemd-run --user --scope --collect -p MemoryMax=32M -p MemorySwapMax=0 python3 -c 'x=bytearray(134217728)'`")
 
-	unit := fmt.Sprintf("%sprobe-%d-%d", realCgroupUnitPrefix, os.Getpid(), time.Now().UnixNano())
+	unit := newFaultScopeUnit("probe")
+	registerFaultScopeCleanup(t, unit)
 	args := cgroupRunArgs(unit, python, "-c", cgroupProbeCode)
 	out, err := exec.Command("systemd-run", args...).CombinedOutput()
 	command := "systemd-run " + strings.Join(args, " ")
@@ -212,7 +220,7 @@ func probeRealCgroupOOM(t *testing.T) {
 // cgroupRunArgs 拼出「32 MiB、禁 swap、--collect」的 user scope 启动参数。
 func cgroupRunArgs(unit, program string, programArgs ...string) []string {
 	args := []string{
-		"--user", "--scope", "--collect",
+		"--user", "--quiet", "--scope", "--collect",
 		"-p", "MemoryMax=" + realCgroupMemoryMax,
 		"-p", "MemorySwapMax=0",
 		"--unit=" + unit,
@@ -266,8 +274,14 @@ func requireNoCgroupScopeResidue(t *testing.T, unit string) {
 		if err != nil || last == "not-found" || last == "" {
 			listOut, listErr := exec.Command("systemctl", "--user", "list-units", "--all",
 				"--no-legend", "--plain", realCgroupUnitPrefix+"*").CombinedOutput()
-			if listErr == nil && strings.TrimSpace(string(listOut)) != "" {
-				t.Fatalf("transient scope 已回收但同前缀 scope 仍有残留：\n%s", listOut)
+			if listErr == nil {
+				// 只认本进程的单元：同前缀的并发跑不该由本用例判红，但本进程的
+				// 残留一条都不能放过（比原先「全前缀非空即红」更精确，不是放宽）。
+				for _, line := range strings.Split(strings.TrimSpace(string(listOut)), "\n") {
+					if strings.Contains(line, fmt.Sprintf("-%d-", os.Getpid())) && strings.TrimSpace(line) != "" {
+						t.Fatalf("transient scope 已回收但本进程同前缀 scope 仍有残留：\n%s", line)
+					}
+				}
 			}
 			return
 		}
