@@ -207,13 +207,101 @@ func TestDockerRedisE2E(t *testing.T) {
 	}
 	t.Logf("STEP10 redis.get foo 删除后: %s: %s", response.Error.Code, response.Error.Message)
 
-	// 步骤 11：危险命令不在方法面（FLUSHALL/CONFIG/SHUTDOWN 均 E_NOTFOUND）。
+	// 步骤 11：逻辑库 / 分类型键管理方法（dbList / dbSelect / keySet / keyValue / keyScan / keyDelete / keyTtl / keyRename）。
+	raw = session.invokeOK(t, "redis.dbList", map[string]any{"instance": "default"})
+	logJSON(t, "STEP11a redis.dbList", raw)
+	var dblist struct {
+		Databases []struct {
+			Index int   `json:"index"`
+			Keys  int64 `json:"keys"`
+		} `json:"databases"`
+		TotalKeys  int64 `json:"total_keys"`
+		Configured int   `json:"configured_databases"`
+	}
+	mustUnmarshal(t, raw, &dblist)
+	if dblist.Configured != 16 || len(dblist.Databases) != 16 {
+		t.Fatalf("dbList 库数异常: %+v", dblist)
+	}
+
+	raw = session.invokeOK(t, "redis.dbSelect", map[string]any{"instance": "default", "db": 1})
+	logJSON(t, "STEP11b redis.dbSelect db=1", raw)
+	var dbselect struct {
+		DB        int  `json:"db"`
+		Available bool `json:"available"`
+	}
+	mustUnmarshal(t, raw, &dbselect)
+	if dbselect.DB != 1 || !dbselect.Available {
+		t.Fatalf("dbSelect 异常: %+v", dbselect)
+	}
+
+	raw = session.invokeOK(t, "redis.keySet", map[string]any{
+		"instance": "default", "db": 1, "key": "kore:db1", "type": "hash",
+		"value": []map[string]string{{"field": "name", "value": "alice"}}, "replace": true,
+	})
+	logJSON(t, "STEP11c redis.keySet db=1", raw)
+
+	raw = session.invokeOK(t, "redis.keyValue", map[string]any{"instance": "default", "db": 1, "key": "kore:db1", "type": "hash"})
+	logJSON(t, "STEP11d redis.keyValue db=1", raw)
+	var keyValue struct {
+		DB     int              `json:"db"`
+		Key    string           `json:"key"`
+		Type   string           `json:"type"`
+		Length int64            `json:"length"`
+		Hash   []map[string]any `json:"hash"`
+	}
+	mustUnmarshal(t, raw, &keyValue)
+	if keyValue.DB != 1 || keyValue.Type != "hash" || keyValue.Length != 1 || len(keyValue.Hash) != 1 {
+		t.Fatalf("keyValue 异常: %+v", keyValue)
+	}
+
+	raw = session.invokeOK(t, "redis.keyScan", map[string]any{"instance": "default", "db": 1, "pattern": "kore:*", "page": 1, "page_size": 50})
+	logJSON(t, "STEP11e redis.keyScan db=1", raw)
+	var keyScan struct {
+		DB    int   `json:"db"`
+		Total int64 `json:"total"`
+		Keys  []struct {
+			Key  string `json:"key"`
+			Type string `json:"type"`
+		} `json:"keys"`
+	}
+	mustUnmarshal(t, raw, &keyScan)
+	if keyScan.DB != 1 || keyScan.Total < 1 {
+		t.Fatalf("keyScan 异常: %+v", keyScan)
+	}
+	foundKey := false
+	for _, entry := range keyScan.Keys {
+		if entry.Key == "kore:db1" && entry.Type == "hash" {
+			foundKey = true
+		}
+	}
+	if !foundKey {
+		t.Fatalf("keyScan 未找到 kore:db1: %+v", keyScan.Keys)
+	}
+
+	raw = session.invokeOK(t, "redis.keyTtl", map[string]any{"instance": "default", "db": 1, "key": "kore:db1", "seconds": 120})
+	logJSON(t, "STEP11f redis.keyTtl db=1", raw)
+
+	raw = session.invokeOK(t, "redis.keyRename", map[string]any{"instance": "default", "db": 1, "key": "kore:db1", "new_key": "kore:db1-renamed"})
+	logJSON(t, "STEP11g redis.keyRename db=1", raw)
+
+	raw = session.invokeOK(t, "redis.keyDelete", map[string]any{"instance": "default", "db": 1, "keys": []string{"kore:db1-renamed"}})
+	logJSON(t, "STEP11h redis.keyDelete db=1", raw)
+	var keyDelete struct {
+		DB      int   `json:"db"`
+		Deleted int64 `json:"deleted"`
+	}
+	mustUnmarshal(t, raw, &keyDelete)
+	if keyDelete.DB != 1 || keyDelete.Deleted != 1 {
+		t.Fatalf("keyDelete 异常: %+v", keyDelete)
+	}
+
+	// 步骤 12：危险命令不在方法面（FLUSHALL/裸 FLUSHDB/CONFIG/SHUTDOWN 均 E_NOTFOUND）。
 	for _, method := range []string{"redis.flushall", "redis.flushdb", "redis.shutdown", "redis.command"} {
 		response := session.invoke(t, method, map[string]any{})
 		if response.Error == nil || response.Error.Code != pluginapi.E_NOTFOUND {
 			t.Fatalf("%s 错误=%v，期望 E_NOTFOUND", method, response.Error)
 		}
-		t.Logf("STEP11 %s 不在方法面: %s: %s", method, response.Error.Code, response.Error.Message)
+		t.Logf("STEP12 %s 不在方法面: %s: %s", method, response.Error.Code, response.Error.Message)
 	}
 }
 

@@ -38,6 +38,16 @@ var methodTable = map[string]methodHandler{
 	"rename":      callRename,
 	"move":        callMove,
 	"copy":        callCopy,
+	// 逻辑库（DB0–DB15）与分类型键管理（详见 dbkeys.go）。
+	"dbList":    callDBList,
+	"dbSelect":  callDBSelect,
+	"keyScan":   callKeyScan,
+	"keyValue":  callKeyValue,
+	"keySet":    callKeySet,
+	"keyDelete": callKeyDelete,
+	"keyTtl":    callKeyTTL,
+	"keyRename": callKeyRename,
+	"dbFlush":   callDBFlush,
 }
 
 // dottedMethods 是点分动词的方法（动作段允许点分，见内核 methodActionPattern）。
@@ -97,15 +107,15 @@ func businessVerb(method string) (string, bool) {
 // deniedVerbReasons 是明确不开放的方法动词及原因；错误码保持 E_NOTFOUND（未知方法），
 // 但错误信息必须说明「为什么拒绝」与「用什么替代」，不做静默忽略。
 var deniedVerbReasons = map[string]string{
-	"flushall": "FLUSHALL 会清空全部数据库且不可恢复；请用 redis.keys 定位后调用 redis.delete 逐键删除",
-	"flushdb":  "FLUSHDB 会清空当前数据库且不可恢复；请用 redis.keys 定位后调用 redis.delete 逐键删除",
+	"flushall": "FLUSHALL 会清空全部数据库且不可恢复；清空单个逻辑库请用受控的 redis.dbFlush（两级确认 + audit_note 审计）",
+	"flushdb":  "FLUSHDB 会清空当前逻辑库且不可恢复；裸方法名不开放，请用受控的 redis.dbFlush（两级确认 + audit_note 审计）",
 	"eval":     "本插件不提供任意脚本执行入口（可绕过命令白名单）；派生值请在客户端计算",
 	"evalsha":  "本插件不提供任意脚本执行入口（可绕过命令白名单）；派生值请在客户端计算",
 	"script":   "本插件不提供服务端脚本管理入口；派生值请在客户端计算",
 	"function": "本插件不提供服务端函数入口（可绕过命令白名单）",
 	"save":     "SAVE 会阻塞 Redis 主线程直到落盘完成；请用 redis.bgsave 在后台落盘",
 	"shutdown": "关闭 Redis 请用系统服务管理器（如 systemctl restart redis），本插件不提供该入口",
-	"keys":     "KEYS 会阻塞 Redis 主线程；请用 redis.keys（SCAN 游标遍历）",
+	"keys":     "KEYS 会阻塞 Redis 主线程；请用 redis.keys 或 redis.keyScan（SCAN 游标遍历）",
 	"debug":    "DEBUG 系列可读内存、改运行时行为；不开放",
 	"config":   "CONFIG 只通过 redis.serverConfig.get/set 的白名单参数开放；请用这两个方法",
 }

@@ -19,23 +19,25 @@ import (
 // 新增方法必须先在这里登记命令，再在方法实现里使用——不允许把用户输入拼成命令名。
 var allowedCommands = map[string]struct{}{
 	// 连接与探测
-	"AUTH": {}, "PING": {}, "SELECT": {}, "INFO": {},
+	"AUTH": {}, "PING": {}, "SELECT": {}, "INFO": {}, "DBSIZE": {},
 	// 键空间读取
 	"SCAN": {}, "TYPE": {}, "TTL": {}, "GET": {}, "HGETALL": {},
-	"LRANGE": {}, "SMEMBERS": {}, "ZRANGE": {}, "DEL": {},
-	// 键详情
-	"MEMORY": {}, "OBJECT": {},
+	"LRANGE": {}, "SMEMBERS": {}, "ZRANGE": {}, "DEL": {}, "EXISTS": {},
+	// 键详情与集合基数（redis.keyValue）
+	"MEMORY": {}, "OBJECT": {}, "STRLEN": {}, "HLEN": {}, "LLEN": {}, "SCARD": {}, "ZCARD": {},
 	// 慢查询
 	"SLOWLOG": {},
-	// 写入（redis.set / redis.expire / redis.persist）
+	// 写入（redis.set / redis.keySet / redis.expire / redis.persist）
 	"SET": {}, "HSET": {}, "RPUSH": {}, "SADD": {}, "ZADD": {},
 	"EXPIRE": {}, "PERSIST": {},
-	// 键重命名 / 跨库迁移 / 复制（redis.rename / move / copy；覆盖与大键另行门控）
+	// 键重命名 / 跨库迁移 / 复制（redis.rename / move / copy / keyRename）
 	"RENAME": {}, "RENAMENX": {}, "MOVE": {}, "COPY": {},
 	// 持久化（redis.bgsave）
 	"BGSAVE": {},
 	// 服务端配置（redis.serverConfig.get/set，参数另行白名单）
 	"CONFIG": {},
+	// 清空单个逻辑库（redis.dbFlush：两级确认 + audit_note，且只允许 ASYNC）
+	"FLUSHDB": {},
 }
 
 // deniedCommandReasons 是明确拒绝的命令及可操作原因；命中即 E_UNSUPPORTED。
@@ -62,10 +64,11 @@ var deniedCommandReasons = map[string]string{
 }
 
 // allowedServerConfigRead / allowedServerConfigWrite 是 CONFIG 子命令的参数白名单。
-// 读写共用同一组（都是可安全在线调整的运行参数）；新增参数必须同时改两处与文档。
+// 读取比写入多一个只读诊断项 databases：redis.dbList 需要它在本地校验 0–15 之外
+// 「服务端到底开了多少库」，它不改变任何运行时状态，因此只进读白名单、不进写白名单。
 var (
 	allowedServerConfigRead = map[string]struct{}{
-		"maxmemory": {}, "maxmemory-policy": {}, "timeout": {},
+		"maxmemory": {}, "maxmemory-policy": {}, "timeout": {}, "databases": {},
 	}
 	allowedServerConfigWrite = map[string]struct{}{
 		"maxmemory": {}, "maxmemory-policy": {}, "timeout": {},
@@ -115,6 +118,13 @@ func checkCommandAllowed(args []string) error {
 	switch command {
 	case "CONFIG":
 		return checkConfigArgs(args)
+	case "FLUSHDB":
+		// 唯一允许的清库命令形态：必须显式 ASYNC（不阻塞主线程），拒绝裸 FLUSHDB。
+		if len(args) != 2 || !strings.EqualFold(args[1], "ASYNC") {
+			return opErrorf(pluginapi.E_UNSUPPORTED,
+				"FLUSHDB 只允许 ASYNC 形态（异步释放键空间，不阻塞主线程），收到 %v；"+
+					"裸 FLUSHDB 会阻塞主线程，不开放", args)
+		}
 	case "SLOWLOG":
 		if (len(args) != 2 && len(args) != 3) || !strings.EqualFold(args[1], "GET") {
 			return opErrorf(pluginapi.E_UNSUPPORTED,
@@ -145,7 +155,8 @@ func checkCommandAllowed(args []string) error {
 func checkConfigArgs(args []string) error {
 	if len(args) < 3 {
 		return opErrorf(pluginapi.E_UNSUPPORTED,
-			"CONFIG 只支持 GET <参数> 与 SET <参数> <值>（参数白名单：maxmemory / maxmemory-policy / timeout）")
+			"CONFIG 只支持 GET <参数> 与 SET <参数> <值>（GET 白名单：maxmemory / maxmemory-policy / timeout / databases；"+
+				"SET 白名单：maxmemory / maxmemory-policy / timeout）")
 	}
 	subcommand := strings.ToUpper(args[1])
 	name := strings.ToLower(args[2])
@@ -156,7 +167,7 @@ func checkConfigArgs(args []string) error {
 		}
 		if _, ok := allowedServerConfigRead[name]; !ok {
 			return opErrorf(pluginapi.E_UNSUPPORTED,
-				"CONFIG GET %s 不在读取白名单内（只允许 maxmemory / maxmemory-policy / timeout）", name)
+				"CONFIG GET %s 不在读取白名单内（只允许 maxmemory / maxmemory-policy / timeout / databases）", name)
 		}
 		return nil
 	case "SET":

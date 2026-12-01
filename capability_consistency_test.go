@@ -21,14 +21,14 @@ type manifestDoc struct {
 	DepthLevel         string            `json:"depth_level"`
 }
 
-// expectedMethodCapabilities 是本次评审通过的完整方法级能力表（21 条 = 19 业务 + config 两条）。
+// expectedMethodCapabilities 是本次评审通过的完整方法级能力表（30 条 = 28 业务 + config 两条）。
 //
 // 口径（PLUGIN-MATURITY §2 redis 行 + §3.5 #12）：
 //   - 只读方法一律 system:read——未声明会回退插件级 system:admin，导致"看个配置也进 admin 审计"；
 //   - 写方法一律 system:admin；
 //   - redis.config.get / redis.config.set 必须显式声明（本条是 §3.5 #12 的验收点）。
 var expectedMethodCapabilities = map[string]string{
-	// 只读（11）
+	// 只读（15 = 既有 11 + 逻辑库/键读取 4）
 	"redis.config.get":       "system:read",
 	"redis.instances":        "system:read",
 	"redis.info":             "system:read",
@@ -40,7 +40,11 @@ var expectedMethodCapabilities = map[string]string{
 	"redis.persistence":      "system:read",
 	"redis.slowlog":          "system:read",
 	"redis.serverConfig.get": "system:read",
-	// 写（10）
+	"redis.dbList":           "system:read",
+	"redis.dbSelect":         "system:read",
+	"redis.keyScan":          "system:read",
+	"redis.keyValue":         "system:read",
+	// 写（15 = 既有 10 + 逻辑库/键写入 5）
 	"redis.config.set":       "system:admin",
 	"redis.delete":           "system:admin",
 	"redis.set":              "system:admin",
@@ -51,6 +55,11 @@ var expectedMethodCapabilities = map[string]string{
 	"redis.rename":           "system:admin",
 	"redis.move":             "system:admin",
 	"redis.copy":             "system:admin",
+	"redis.keySet":           "system:admin",
+	"redis.keyDelete":        "system:admin",
+	"redis.keyTtl":           "system:admin",
+	"redis.keyRename":        "system:admin",
+	"redis.dbFlush":          "system:admin",
 }
 
 // loadManifestFile 读取并解析清单文件；缺失或 JSON 非法直接失败。
@@ -113,7 +122,7 @@ func TestMethodCapabilitiesConsistency(t *testing.T) {
 		}
 	}
 
-	// 数量：18 条 = 16 业务 + config 两条；两边集合大小必须一致（双向覆盖）。
+	// 数量：30 条 = 28 业务 + config 两条；两边集合大小必须一致（双向覆盖）。
 	if len(info.MethodCapabilities) != len(expectedMethodCapabilities) {
 		t.Errorf("method_capabilities 条数=%d，期望 %d", len(info.MethodCapabilities), len(expectedMethodCapabilities))
 	}
@@ -160,8 +169,8 @@ func TestMethodCapabilitiesConsistency(t *testing.T) {
 			t.Errorf("只读方法 %s 必须显式声明 system:read（当前 %q, 声明=%v）", method, got, ok)
 		}
 	}
-	if readCount != 11 {
-		t.Errorf("只读方法数=%d，期望 11", readCount)
+	if readCount != 15 {
+		t.Errorf("只读方法数=%d，期望 15", readCount)
 	}
 }
 

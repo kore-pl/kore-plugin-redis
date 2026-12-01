@@ -33,6 +33,16 @@ type fakeExecutor struct {
 	moved           MoveResult
 	copied          CopyResult
 	err             error
+	// 逻辑库 / 分类型键管理（dbkeys.go）
+	dbList    DBListResult
+	dbSelect  DBSelectResult
+	keyScan   KeyScanResult
+	keyValue  KeyValueResult
+	keySet    KeySetResult
+	keyDelete KeyDeleteResult
+	keyTTL    KeyTTLResult
+	keyRename KeyRenameResult
+	dbFlush   DBFlushResult
 }
 
 func (f fakeExecutor) Instances([]InstanceConfig) ([]InstanceStatus, error) {
@@ -321,4 +331,69 @@ func (f fakeExecutor) Copy(InstanceConfig, string, string, int, bool) (CopyResul
 		return CopyResult{}, f.err
 	}
 	return f.copied, nil
+}
+
+// ── 逻辑库 / 分类型键管理执行面替身（dbkeys.go 的 8 个新方法）──
+
+func (f fakeExecutor) DBList(InstanceConfig) (DBListResult, error) {
+	if f.err != nil {
+		return DBListResult{}, f.err
+	}
+	return f.dbList, nil
+}
+
+func (f fakeExecutor) DBSelect(InstanceConfig) (DBSelectResult, error) {
+	if f.err != nil {
+		return DBSelectResult{}, f.err
+	}
+	return f.dbSelect, nil
+}
+
+func (f fakeExecutor) KeyScan(InstanceConfig, string, string, int, int, int) (KeyScanResult, error) {
+	if f.err != nil {
+		return KeyScanResult{}, f.err
+	}
+	return f.keyScan, nil
+}
+
+func (f fakeExecutor) KeyValue(InstanceConfig, string, string) (KeyValueResult, error) {
+	if f.err != nil {
+		return KeyValueResult{}, f.err
+	}
+	return f.keyValue, nil
+}
+
+func (f fakeExecutor) KeySet(InstanceConfig, SetRequest, bool) (KeySetResult, error) {
+	if f.err != nil {
+		return KeySetResult{}, f.err
+	}
+	return f.keySet, nil
+}
+
+func (f fakeExecutor) KeyDelete(InstanceConfig, []string) (KeyDeleteResult, error) {
+	if f.err != nil {
+		return KeyDeleteResult{}, f.err
+	}
+	return f.keyDelete, nil
+}
+
+func (f fakeExecutor) KeyTTL(InstanceConfig, string, int64) (KeyTTLResult, error) {
+	if f.err != nil {
+		return KeyTTLResult{}, f.err
+	}
+	return f.keyTTL, nil
+}
+
+func (f fakeExecutor) KeyRename(InstanceConfig, string, string, bool) (KeyRenameResult, error) {
+	if f.err != nil {
+		return KeyRenameResult{}, f.err
+	}
+	return f.keyRename, nil
+}
+
+func (f fakeExecutor) DBFlush(InstanceConfig) (DBFlushResult, error) {
+	if f.err != nil {
+		return DBFlushResult{}, f.err
+	}
+	return f.dbFlush, nil
 }

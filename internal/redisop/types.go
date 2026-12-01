@@ -363,6 +363,17 @@ type Executor interface {
 	Rename(instance InstanceConfig, key, newKey string, nx bool) (RenameResult, error)
 	Move(instance InstanceConfig, key string, db int) (MoveResult, error)
 	Copy(instance InstanceConfig, key, dest string, destDB int, replace bool) (CopyResult, error)
+
+	// 逻辑库（DB0–DB15）与分类型键管理（dbkeys.go / dbkeys_client.go）。
+	DBList(instance InstanceConfig) (DBListResult, error)
+	DBSelect(instance InstanceConfig) (DBSelectResult, error)
+	KeyScan(instance InstanceConfig, pattern, keyType string, page, pageSize, count int) (KeyScanResult, error)
+	KeyValue(instance InstanceConfig, key, expectType string) (KeyValueResult, error)
+	KeySet(instance InstanceConfig, request SetRequest, replace bool) (KeySetResult, error)
+	KeyDelete(instance InstanceConfig, keys []string) (KeyDeleteResult, error)
+	KeyTTL(instance InstanceConfig, key string, seconds int64) (KeyTTLResult, error)
+	KeyRename(instance InstanceConfig, key, newKey string, nx bool) (KeyRenameResult, error)
+	DBFlush(instance InstanceConfig) (DBFlushResult, error)
 }
 
 // 方法入参形状：字段显式，禁止用 any / object 逃避结构（G-24）。

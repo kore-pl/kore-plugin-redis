@@ -13,7 +13,7 @@ Redis 管理插件（**真实连接**）：连接用户已有的 Redis 实例，
 
 ## 协议面
 
-`kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`；插件级能力 `system:admin` 只作为兜底，**16 个业务方法 + config 两条全部声明方法级能力**（只读 `system:read`、写类 `system:admin`，见 `info.json.method_capabilities`）；stdout 留给协议帧，日志一律写 stderr。
+`kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`；插件级能力 `system:admin` 只作为兜底，**28 个业务方法 + config 两条全部声明方法级能力**（只读 15 / 写 15，见 `info.json.method_capabilities`）；stdout 留给协议帧，日志一律写 stderr。
 
 | 方法 | 入参 | 结果 |
 | --- | --- | --- |
@@ -33,6 +33,15 @@ Redis 管理插件（**真实连接**）：连接用户已有的 Redis 实例，
 | `redis.bgsave` | `{instance?}` | `{started,message}` |
 | `redis.serverConfig.get` | `{instance?}` | `{instance,config:{maxmemory,maxmemory_policy,timeout}}` |
 | `redis.serverConfig.set` | `{instance?,maxmemory?,maxmemory_policy?,timeout?}` | `{instance,changed[],config{...}}` |
+| `redis.dbList` | `{instance?}` | `{instance,databases:[{index,keys}],total_keys,default_db,configured_databases}` |
+| `redis.dbSelect` | `{instance?,db}` | `{instance,db,available,keys,samples[]}` |
+| `redis.keyScan` | `{instance?,db,pattern?,type?,page?,page_size?,count?}` | `{instance,db,keys:[{key,type,ttl_s}],page,page_size,total,scanned,truncated,has_more}` |
+| `redis.keyValue` | `{instance?,db,key,type?}` | `{instance,db,key,type,ttl_s,persistent,length,string_value,hash[],list[],set[],zset[],truncated}` |
+| `redis.keySet` | `{instance?,db,key,type,value,ttl_s?,replace?}` | `{instance,db,key,type,written,ttl_s,replace}` |
+| `redis.keyDelete` | `{instance?,db,keys[]}` | `{instance,db,deleted,keys[]}` |
+| `redis.keyTtl` | `{instance?,db,key,seconds}` | `{instance,db,key,ttl_s,cleared}` |
+| `redis.keyRename` | `{instance?,db,key,new_key,nx?,confirm?}` | `{instance,db,key,new_key,renamed,target_existed,nx,hint?}` |
+| `redis.dbFlush` | `{instance?,db,confirm,confirm_text,audit_note}` | `{instance,db,flushed,async,audit_note,message}` |
 
 - `instance` 在单实例时可省略；多实例时必须指定。未配置实例返回 `E_NOTFOUND`，未知实例返回 `E_NOTFOUND`，参数非法返回 `E_INVALID`。
 - `redis.keys` 使用 **SCAN 游标遍历**，不使用阻塞式 `KEYS`；`pattern` 默认 `*`，`limit` 默认 200、上限 10000，超过上限即 `truncated=true`。
@@ -46,6 +55,9 @@ Redis 管理插件（**真实连接**）：连接用户已有的 Redis 实例，
 - `redis.expire` 只接受正整数秒（上限 10 年）：`0`/负数/超限返回 `E_INVALID` 并指向 `redis.persist` / `redis.ttl`；键不存在（`EXPIRE` 返回 0）返回 `E_NOTFOUND`。
 - `redis.persist` 去掉 TTL：键不存在返回 `E_NOTFOUND`；本来就没有 TTL 时 `persisted=false`（不是错误）。
 - `redis.bgsave` 只发送 `BGSAVE`（后台异步落盘）；已有落盘任务时返回 `E_UPSTREAM` 并提示稍后重试。**不提供阻塞式 `SAVE`**。
+- **逻辑库（DB0–DB15）与分类型键管理**：`dbList` 列出 0–15 各库键数（服务端 `CONFIG GET databases` 被禁用时 `configured_databases=0` 表示未知，不失败）；`dbSelect` 校验库可用并回读键数与示例键；`keyScan` 在**指定库**内按 `pattern` + `type`（`string`/`hash`/`list`/`set`/`zset`/`stream`，`all` 或省略=不过滤）分页扫描（`page_size` 默认 50 / 上限 200，`count` 默认 100 / 上限 1000，单次最多访问 20000 键后标记 `truncated`），`total` 取该库 `DBSIZE`；`keyValue` 返回**分类型结构化值**（`string_value` / `hash[{field,value}]` / `list[]` / `set[]` / `zset[{member,score}]` 互斥填充）与精确基数 `length`；`keySet` 支持 `replace:true` 先删后建（消除 HSET/RPUSH/SADD/ZADD 的增量残留）；`keyDelete` 沿用 100 键上限；`keyTtl` 用 `seconds=-1` 清除 TTL；`keyRename` 默认 `RENAMENX` 不覆盖。
+- **逻辑库索引强制 0–15**：即使服务端把 `databases` 调大，本插件仍按 Redis 默认 16 库收口；`db=-1` / `16` 等返回 `E_INVALID` 并说明范围。
+- `redis.dbFlush` 是**唯一的清库入口**且只清单个逻辑库：两级确认（`confirm:true` + `confirm_text` 必须逐字等于 `FLUSHDB <db>`）+ `audit_note`（2–200 字，原样回显），只发送 `FLUSHDB ASYNC`（异步释放，不阻塞主线程），能力 `system:admin`。裸 `FLUSHDB` 与 `FLUSHALL` 仍在拒绝清单内。
 - `redis.serverConfig.get/set` 只操作三个白名单参数：`maxmemory`（字节或 kb/mb/gb）、`maxmemory_policy`（8 种淘汰策略枚举）、`timeout`（0–86400 秒）；set 后回读实际生效值放入 `config` 并列出 `changed`。其它参数（`dir` / `dbfilename` / `appendonly` / `save` / `requirepass` …）返回 `E_UNSUPPORTED` + 原因；服务商禁用 `CONFIG` 的实例返回 `E_UNSUPPORTED` 并说明替代做法。
 
 ## 配置契约（`redis.config.get` / `redis.config.set`）
@@ -87,11 +99,11 @@ Redis 管理插件（**真实连接**）：连接用户已有的 Redis 实例，
 - **密码不进 argv**：插件不调用任何子进程客户端；密码通过 RESP `AUTH <password>` 在 TCP 连接内传输。
 - **错误脱敏**：认证失败或上游错误信息若回显密码，会先替换为 `***` 再返回。
 - **命令白名单（三层防线，`internal/redisop/whitelist.go`）**：
-  1. **方法面**：只注册上表 16 个业务方法，没有任意命令 / 脚本入口；
+  1. **方法面**：只注册上表 **28 个**业务方法，没有任意命令 / 脚本入口；
   2. **参数面**：新增方法用严格解码拒绝未知字段（夹带 `command` / `argv` / `script` 显式 `E_INVALID`）；`CONFIG SET` 只接受 `maxmemory` / `maxmemory-policy` / `timeout`，`dir` / `dbfilename` / `appendonly` / `save` / `requirepass` / `rename-command` 等返回 `E_UNSUPPORTED` + 原因；
   3. **传输面**：每条 RESP 命令发出前校验命令名与危险子命令，白名单外**本地拒绝**（不写入连接）。
-- **明确拒绝**：`FLUSHALL` / `FLUSHDB` / `EVAL` / `EVALSHA` / `SCRIPT` / `FUNCTION` / `SHUTDOWN` / `KEYS` / `SAVE` / `DEBUG` / `MONITOR` / `ACL` / `MODULE` / `CLUSTER` / `MIGRATE` / `SWAPDB` / `SLAVEOF` / `REPLICAOF` 一律拒绝，错误信息说明「为什么」与「用什么替代」（如 `SAVE` → `redis.bgsave`、`KEYS` → `redis.keys` 的 SCAN）。危险方法名（`redis.flushall` / `redis.eval` / `redis.save` …）同样拒绝并附原因。
-- **超时与限额**：建连与命令超时默认 5s（配置 `timeout_s` 可调 1–30s）；`pattern` ≤256 字节，批量删除 ≤100 个键，单键 ≤1024 字节，RESP bulk ≤8 MiB；`redis.set` 单值 ≤1 MiB、单次 ≤1000 元素且总载荷 ≤4 MiB；`redis.expire` TTL ≤10 年。
+- **明确拒绝**：`FLUSHALL`（清全库）/ 裸 `FLUSHDB`（只允许 `ASYNC` 形态且必须经 `redis.dbFlush` 两级确认）/ `EVAL` / `EVALSHA` / `SCRIPT` / `FUNCTION` / `SHUTDOWN` / `KEYS` / `SAVE` / `DEBUG` / `MONITOR` / `ACL` / `MODULE` / `CLUSTER` / `MIGRATE` / `SWAPDB` / `SLAVEOF` / `REPLICAOF` 一律拒绝，错误信息说明「为什么」与「用什么替代」（如 `SAVE` → `redis.bgsave`、`KEYS` → `redis.keys` 的 SCAN）。危险方法名（`redis.flushall` / `redis.eval` / `redis.save` …）同样拒绝并附原因。
+- **超时与限额**：建连与命令超时默认 5s（配置 `timeout_s` 可调 1–30s）；`pattern` ≤256 字节，批量删除 ≤100 个键，单键 ≤1024 字节，RESP bulk ≤8 MiB；`redis.set` / `redis.keySet` 单值 ≤1 MiB、单次 ≤1000 元素且总载荷 ≤4 MiB；`redis.expire` / `redis.keyTtl` TTL ≤10 年；`redis.keyScan` 单页 ≤200 条、单次最多访问 20000 键。
 
 ## 构建与验收
 
@@ -110,11 +122,11 @@ KORE_REDIS_E2E=1 KORE_REDIS_E2E_PORT=16379 go test -timeout 180s -v ./tests/e2e
 docker rm -f kore-redis-test
 ```
 
-E2E 启动真实插件二进制，经 UDS 完成 `kore.hello`，再通过 `redis.config.set` 配置实例，依次验证：`instances` 可达与版本 → `info` 的 memory/clients/stats/persistence/keyspace → 容器内 `redis-cli SET foo bar` 造数 → `keys` 找到 `foo` → `get foo` 返回 `bar`（type=string）→ `delete [foo]` 返回 `deleted=1` → 再 `get` 返回 `E_NOTFOUND` → 危险命令 `E_NOTFOUND`。
+E2E 启动真实插件二进制，经 UDS 完成 `kore.hello`，再通过 `redis.config.set` 配置实例，依次验证：`instances` 可达与版本 → `info` 的 memory/clients/stats/persistence/keyspace → 容器内 `redis-cli SET foo bar` 造数 → `keys` 找到 `foo` → `get foo` 返回 `bar`（type=string）→ `delete [foo]` 返回 `deleted=1` → 再 `get` 返回 `E_NOTFOUND` → **逻辑库链路** `dbList`（16 库）→ `dbSelect db=1` → `keySet hash` → `keyValue` → `keyScan` → `keyTtl` → `keyRename` → `keyDelete` → 危险命令 `E_NOTFOUND`。
 
 ## 四类故障注入
 
-`tests/fault/` 对 kill -9、超时、磁盘满、cgroup 超限四类故障注入到执行面，断言 16 个业务方法返回结构化错误，且 `Error.Code` 与故障类别一一对应（`E_UPSTREAM` / `E_UPSTREAM` / `E_INTERNAL` / `E_UNSUPPORTED`），并带无故障 sanity 反证。
+`tests/fault/` 对 kill -9、超时、磁盘满、cgroup 超限四类故障注入到执行面，断言 28 个业务方法返回结构化错误，且 `Error.Code` 与故障类别一一对应（`E_UPSTREAM` / `E_UPSTREAM` / `E_INTERNAL` / `E_UNSUPPORTED`），并带无故障 sanity 反证。
 
 
 ## 支持本项目
@@ -136,7 +148,7 @@ E2E 启动真实插件二进制，经 UDS 完成 `kore.hello`，再通过 `redis
 - **行为准则**：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 - **兼容性**：`protocol: kore.plugin.v1` · `requires_kore: >=0.1.0 <0.2.0` · `lifecycle: lazy` · 深度等级 `production`。
 - **验证方式**：本地 `make check` 优先（GitHub CI 只手动触发，Gitea CI 按版本 tag 触发；发布前 `make dist` 连跑两次核对 sha 一致）。
-- **发布产物**：`make dist` → `dist/redis-0.6.2.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
+- **发布产物**：`make dist` → `dist/redis-0.7.0.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
 - **相关仓库**：[索引 kore-plugins](https://github.com/kore-pl/kore-plugins) · [协议文档](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-PROTOCOL.md) · [SDK 指南](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-SDK.md)
 
 <!-- oss:end -->

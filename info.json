@@ -1,7 +1,7 @@
 {
   "id": "redis",
   "name": "Redis 管理插件",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -30,8 +30,49 @@
     "redis.serverConfig.set": "system:admin",
     "redis.rename": "system:admin",
     "redis.move": "system:admin",
-    "redis.copy": "system:admin"
+    "redis.copy": "system:admin",
+    "redis.dbList": "system:read",
+    "redis.dbSelect": "system:read",
+    "redis.keyScan": "system:read",
+    "redis.keyValue": "system:read",
+    "redis.keySet": "system:admin",
+    "redis.keyDelete": "system:admin",
+    "redis.keyTtl": "system:admin",
+    "redis.keyRename": "system:admin",
+    "redis.dbFlush": "system:admin"
   },
+  "methods": [
+    "redis.bgsave",
+    "redis.config.get",
+    "redis.config.set",
+    "redis.copy",
+    "redis.dbFlush",
+    "redis.dbList",
+    "redis.dbSelect",
+    "redis.delete",
+    "redis.expire",
+    "redis.get",
+    "redis.info",
+    "redis.instances",
+    "redis.keyDelete",
+    "redis.keyInfo",
+    "redis.keyRename",
+    "redis.keyScan",
+    "redis.keySet",
+    "redis.keyTtl",
+    "redis.keyValue",
+    "redis.keys",
+    "redis.memory",
+    "redis.move",
+    "redis.persist",
+    "redis.persistence",
+    "redis.rename",
+    "redis.serverConfig.get",
+    "redis.serverConfig.set",
+    "redis.set",
+    "redis.slowlog",
+    "redis.ttl"
+  ],
   "triggers": [],
   "requires_kore": ">=0.1.0 <0.2.0",
   "resources": {
@@ -45,5 +86,5 @@
     "data",
     "ops"
   ],
-  "size_bytes": 1521309
+  "size_bytes": 1550700
 }

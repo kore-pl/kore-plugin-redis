@@ -179,6 +179,16 @@ var methods = []struct {
 	{"rename", "redis.rename", `{"key":"foo","new_key":"bar"}`},
 	{"move", "redis.move", `{"key":"foo","db":1}`},
 	{"copy", "redis.copy", `{"key":"foo","dest":"bar"}`},
+	// 逻辑库 / 分类型键管理（dbkeys.go）
+	{"dbList", "redis.dbList", `{}`},
+	{"dbSelect", "redis.dbSelect", `{"db":1}`},
+	{"keyScan", "redis.keyScan", `{"db":0,"pattern":"*","page":1,"page_size":50}`},
+	{"keyValue", "redis.keyValue", `{"db":0,"key":"foo","type":"string"}`},
+	{"keySet", "redis.keySet", `{"db":0,"key":"foo","type":"string","value":"bar","replace":true}`},
+	{"keyDelete", "redis.keyDelete", `{"db":0,"keys":["foo"]}`},
+	{"keyTtl", "redis.keyTtl", `{"db":0,"key":"foo","seconds":60}`},
+	{"keyRename", "redis.keyRename", `{"db":0,"key":"foo","new_key":"bar"}`},
+	{"dbFlush", "redis.dbFlush", `{"db":0,"confirm":true,"confirm_text":"FLUSHDB 0","audit_note":"故障注入用例"}`},
 }
 
 // assertFault 对每个方法注入故障，断言返回 nil 结果 + 预期的协议错误码与类别关键词。
@@ -259,4 +269,81 @@ func (f faultExecutor) Move(redisop.InstanceConfig, string, int) (redisop.MoveRe
 
 func (f faultExecutor) Copy(redisop.InstanceConfig, string, string, int, bool) (redisop.CopyResult, error) {
 	return redisop.CopyResult{}, f.fail("copy")
+}
+
+// ── 逻辑库 / 分类型键管理（dbkeys.go 的 8 个新方法）：故障注入一律失败。──
+
+func (f faultExecutor) DBList(redisop.InstanceConfig) (redisop.DBListResult, error) {
+	return redisop.DBListResult{}, f.fail("dbList")
+}
+
+func (f faultExecutor) DBSelect(redisop.InstanceConfig) (redisop.DBSelectResult, error) {
+	return redisop.DBSelectResult{}, f.fail("dbSelect")
+}
+
+func (f faultExecutor) KeyScan(redisop.InstanceConfig, string, string, int, int, int) (redisop.KeyScanResult, error) {
+	return redisop.KeyScanResult{}, f.fail("keyScan")
+}
+
+func (f faultExecutor) KeyValue(redisop.InstanceConfig, string, string) (redisop.KeyValueResult, error) {
+	return redisop.KeyValueResult{}, f.fail("keyValue")
+}
+
+func (f faultExecutor) KeySet(redisop.InstanceConfig, redisop.SetRequest, bool) (redisop.KeySetResult, error) {
+	return redisop.KeySetResult{}, f.fail("keySet")
+}
+
+func (f faultExecutor) KeyDelete(redisop.InstanceConfig, []string) (redisop.KeyDeleteResult, error) {
+	return redisop.KeyDeleteResult{}, f.fail("keyDelete")
+}
+
+func (f faultExecutor) KeyTTL(redisop.InstanceConfig, string, int64) (redisop.KeyTTLResult, error) {
+	return redisop.KeyTTLResult{}, f.fail("keyTtl")
+}
+
+func (f faultExecutor) KeyRename(redisop.InstanceConfig, string, string, bool) (redisop.KeyRenameResult, error) {
+	return redisop.KeyRenameResult{}, f.fail("keyRename")
+}
+
+func (f faultExecutor) DBFlush(redisop.InstanceConfig) (redisop.DBFlushResult, error) {
+	return redisop.DBFlushResult{}, f.fail("dbFlush")
+}
+
+// ── healthyExecutor 的同批正常实现（sanity 反证：无故障时必须成功）。──
+
+func (healthyExecutor) DBList(redisop.InstanceConfig) (redisop.DBListResult, error) {
+	return redisop.DBListResult{Instance: "default", Databases: []redisop.DBEntry{{Index: 0, Keys: 1}}, TotalKeys: 1}, nil
+}
+
+func (healthyExecutor) DBSelect(redisop.InstanceConfig) (redisop.DBSelectResult, error) {
+	return redisop.DBSelectResult{DB: 0, Available: true, Keys: 1, Samples: []string{"foo"}}, nil
+}
+
+func (healthyExecutor) KeyScan(redisop.InstanceConfig, string, string, int, int, int) (redisop.KeyScanResult, error) {
+	return redisop.KeyScanResult{DB: 0, Keys: []redisop.KeyEntry{{Key: "foo", Type: "string", TTLS: -1}}, Page: 1, PageSize: 50, Total: 1}, nil
+}
+
+func (healthyExecutor) KeyValue(redisop.InstanceConfig, string, string) (redisop.KeyValueResult, error) {
+	text := "bar"
+	return redisop.KeyValueResult{Key: "foo", Type: "string", TTLS: -1, Length: 3, StringValue: &text}, nil
+}
+
+func (healthyExecutor) KeySet(redisop.InstanceConfig, redisop.SetRequest, bool) (redisop.KeySetResult, error) {
+	return redisop.KeySetResult{Key: "foo", Type: "string", Written: 1, TTLs: -1, Replace: true}, nil
+}
+
+func (healthyExecutor) KeyDelete(redisop.InstanceConfig, []string) (redisop.KeyDeleteResult, error) {
+	return redisop.KeyDeleteResult{DB: 0, Deleted: 1, Keys: []string{"foo"}}, nil
+}
+
+func (healthyExecutor) KeyTTL(redisop.InstanceConfig, string, int64) (redisop.KeyTTLResult, error) {
+	return redisop.KeyTTLResult{Key: "foo", TTLs: 60}, nil
+}
+
+func (healthyExecutor) KeyRename(redisop.InstanceConfig, string, string, bool) (redisop.KeyRenameResult, error) {
+	return redisop.KeyRenameResult{Key: "foo", NewKey: "bar", Renamed: true, NX: true}, nil
+}
+
+func (healthyExecutor) DBFlush(redisop.InstanceConfig) (redisop.DBFlushResult, error) {
+	return redisop.DBFlushResult{DB: 0, Flushed: true, Async: true, Message: "已异步清空 db0"}, nil
 }

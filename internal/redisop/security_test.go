@@ -40,6 +40,7 @@ func TestCommandWhitelist(t *testing.T) {
 		{"PERSIST", "k"},
 		{"BGSAVE"},
 		{"CONFIG", "GET", "maxmemory"},
+		{"CONFIG", "GET", "databases"},
 		{"CONFIG", "SET", "maxmemory", "256mb"},
 		{"CONFIG", "SET", "maxmemory-policy", "allkeys-lru"},
 		{"CONFIG", "SET", "timeout", "0"},

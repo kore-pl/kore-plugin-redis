@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.7.0 — 2026-12-01
+
+### Feat / 逻辑库与分类型键管理（minor）
+
+> 本轮是「插件形态纠偏」：竞品（宝塔 Redis 页，`kore/.agents/verify/db-parity-gap.md` §1.2 BT-R）明确有 DB0–DB15 逻辑库切换、Key/TTL 增删改、清库；我方此前 21 个方法只有 `get`/`set` 字符串与 `keys` 扫描，**没有 db 参数、没有结构化 Key 编辑器**。补齐 9 个方法 + 前端逻辑库选择器与分类型键面板。
+
+- feat: `redis.dbList` —— 列出 DB0–DB15 各库键数、键总数、默认库与服务端 `databases` 实测值（`CONFIG GET databases`，被禁用时降级 0=未知，不失败）。
+- feat: `redis.dbSelect` —— 校验逻辑库可用并回读该库键数与前 5 个键名（本插件为短连接无状态，选库由后续方法显式带 `db`）。
+- feat: `redis.keyScan` —— **指定库**内按 `pattern` + `type` 分页扫描：`page`/`page_size`（默认 50、上限 200）、`count`（SCAN COUNT 提示，默认 100、上限 1000）、`type ∈ string/hash/list/set/zset/stream`（`all` 或省略=不过滤）；返回 `total`（该库 DBSIZE）、`scanned`、`truncated`、`has_more`；单次最多访问 20000 键，超出标记 `truncated`。
+- feat: `redis.keyValue` —— 读**分类型结构化值**：`string_value` / `hash[{field,value}]`（字段排序）/ `list[]` / `set[]` / `zset[{member,score}]` 互斥填充，附 `length`（`STRLEN`/`HLEN`/`LLEN`/`SCARD`/`ZCARD` 精确基数，不受显示截断影响）、`ttl_s`、`persistent`；`type` 与实际类型不一致返回 `E_INVALID`。
+- feat: `redis.keySet` —— 指定库内按类型写入；`replace:true` 先 `DEL` 再重建，消除 `HSET`/`RPUSH`/`SADD`/`ZADD` 增量语义残留；`replace:false` 沿用增量写；类型冲突时提示「传 replace:true 重建」。
+- feat: `redis.keyDelete` —— 指定库内批量删除，沿用 **100 键上限**、重复键拒绝、单键 ≤1024 字节；结果回显 `instance`/`db`/`deleted`/`keys`。
+- feat: `redis.keyTtl` —— 指定库内设置或清除 TTL：正整数秒设置（上限 10 年）、`-1` 清除（走 `PERSIST`）；`0` 与 `< -1` 拒绝并说明替代做法。
+- feat: `redis.keyRename` —— 指定库内重命名；默认 `RENAMENX`（目标已存在则 `renamed=false` + `target_existed=true` + hint），覆盖必须 `nx:false` **且** `confirm:true`。
+- feat: `redis.dbFlush` —— **受控清库**：两级确认（`confirm:true` 开关 + `confirm_text` 必须逐字等于 `FLUSHDB <db>`）+ `audit_note`（2–200 字，原样回显证明审计落账），只发送 `FLUSHDB ASYNC`（异步释放，不阻塞主线程）；声明 `system:admin`。
+- security: 逻辑库索引**强制 0–15**（服务端 `databases` 调大也先按 0–15 收口，越界 `E_INVALID` 并说明原因）；传输面白名单新增 `DBSIZE`/`EXISTS`/`STRLEN`/`HLEN`/`LLEN`/`SCARD`/`ZCARD`/`FLUSHDB`，其中 `FLUSHDB` **只允许 `ASYNC` 形态**、裸 `FLUSHDB` 本地拒绝；`CONFIG GET` 读白名单新增只读诊断项 `databases`（写白名单不变，仍只有 3 项）。
+- security: 9 个新方法一律走 `decodeStrictParams` 严格解码，夹带 `command`/`argv`/`script` 等字段返回 `E_INVALID` 并说明「不接受任意命令参数」。
+- test: 新增 `internal/redisop/dbkeys_test.go`（13 个用例）——方法面注册与计数、成功路径、库范围 -1/16/99 拒绝与 0/15 放行、批量删除 101/100/重复/超长/空、`dbFlush` 两级确认 6 种缺项全部在触达执行面前拒绝 + 合法请求库号与 audit_note 正确、分页上限与 type 枚举、TTL 边界、rename nx 默认与覆盖门控、注入字段拒绝。
+- test: 故障注入矩阵从 19 方法扩到 **28 方法**；能力一致性期望表 21 → **30 条**（只读 15 / 写 15），双向断言与只读计数同步。
+- test: E2E 新增步骤 11a–11h，对真实 `redis:7-alpine` 容器验证 `dbList`（16 库）→ `dbSelect db=1` → `keySet hash` → `keyValue` → `keyScan` → `keyTtl` → `keyRename` → `keyDelete`，全部 exit 0。
+- chore: 版本 0.7.0（`info.json` / `manifest.json` 同步）；`info.json` 新增 `methods` 完整方法清单（30 条，含 `config.get`/`config.set`）。
+
 ## v0.6.2 — 2026-12-01
 
 ### Fix / 错误文案（patch）
