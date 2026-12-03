@@ -72,11 +72,14 @@ func TestCommandWhitelist(t *testing.T) {
 		{[]string{"CONFIG", "SET", "maxclients", "100"}, "连接数"},
 		{[]string{"CONFIG", "SET", "unknown-param", "1"}, "写入白名单"},
 		{[]string{"CONFIG", "GET", "requirepass"}, "读取白名单"},
-		{[]string{"CONFIG", "REWRITE"}, "只支持 GET"},
+		{[]string{"CONFIG", "RESETSTAT"}, "需要参数"},
 		{[]string{"SLOWLOG", "RESET"}, "SLOWLOG 只允许 GET"},
 		{[]string{"MEMORY", "STATS"}, "MEMORY 只允许 USAGE"},
 		{[]string{"OBJECT", "FREQ", "k"}, "OBJECT 只允许 ENCODING"},
 		{[]string{"FOO"}, "不在本插件白名单内"},
+	}
+	if err := checkCommandAllowed([]string{"CONFIG", "REWRITE"}); err != nil {
+		t.Fatalf("CONFIG REWRITE 是受控的配置持久化命令，应放行: %v", err)
 	}
 	for _, c := range denied {
 		err := checkCommandAllowed(c.args)

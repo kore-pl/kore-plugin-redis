@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.8.0 — 2026-12-04
+
+### Feat / Redis 软件与实例生命周期（minor）
+
+- feat(实例生命周期): 新增 `server.start` / `stop` / `restart` / `reload` / `enable` / `disable`。低权插件经内核 root-action 通道执行 `systemctl <verb> <unit>`，unit 由实例 `service` 字段或 `KORE_REDIS_SERVICE` 指定，未指定时按 `redis-server`/`redis`/`valkey` 探测；受保护单元在插件侧与内核形状层双重拒绝
+- feat(回读校验): 每个启停动作后回读 `systemctl is-active` / `is-enabled`，期望状态不符即 `E_UPSTREAM`
+- feat(日志排查): 新增 `server.logs`（`journalctl -u <unit> -n <lines>`，只读，上限 1000）
+- feat(配置持久化): 新增 `config.rewrite`（`CONFIG REWRITE`），把白名单内的运行时配置写回 `redis.conf`；命令白名单新增受控的 `CONFIG REWRITE`
+- chore(定位校正): 键值数据方法保留为次级数据工作台，不参与软件生命周期对标；插件核心对象改为 Redis 软件与实例
+- chore: 版本 `0.7.0 → 0.8.0`，`info.json` / `manifest.json` 同步；`requires_kore` 提升到 `>=0.1.15 <0.2.0`，新增 6 条 `systemctl-*` root_actions
+- refactor: systemd/journalctl 调用隔离到 `internal/redislife`，保持 `redisop` 无 `os/exec` 的安全约束
+
 ## v0.7.0 — 2026-12-01
 
 ### Feat / 逻辑库与分类型键管理（minor）

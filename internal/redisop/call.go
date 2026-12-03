@@ -58,11 +58,14 @@ var dottedMethods = map[string]methodHandler{
 
 // Methods 返回方法面全部完整方法名（按字典序），供能力声明一致性测试双向断言。
 func Methods() []string {
-	methods := make([]string, 0, len(methodTable)+len(dottedMethods))
+	methods := make([]string, 0, len(methodTable)+len(dottedMethods)+len(lifecycleMethods))
 	for verb := range methodTable {
 		methods = append(methods, methodPrefix+verb)
 	}
 	for verb := range dottedMethods {
+		methods = append(methods, methodPrefix+verb)
+	}
+	for verb := range lifecycleMethods {
 		methods = append(methods, methodPrefix+verb)
 	}
 	sort.Strings(methods)
@@ -79,6 +82,9 @@ func Call(method string, params json.RawMessage, instances []InstanceConfig, exe
 	if exec == nil {
 		exec = NewClient()
 	}
+	if _, ok := lifecycleMethods[verb]; ok {
+		return callLifecycle(verb, params, instances, exec)
+	}
 	if handler, ok := dottedMethods[verb]; ok {
 		return handler(params, instances, exec)
 	}
@@ -94,6 +100,9 @@ func businessVerb(method string) (string, bool) {
 	verb, ok := strings.CutPrefix(method, methodPrefix)
 	if !ok || verb == "" {
 		return "", false
+	}
+	if _, ok := lifecycleMethods[verb]; ok {
+		return verb, true
 	}
 	if _, ok := dottedMethods[verb]; ok {
 		return verb, true

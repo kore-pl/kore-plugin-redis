@@ -1,13 +1,14 @@
 {
   "id": "redis",
   "name": "Redis 管理插件",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
   "entry": "bin/redis",
   "capabilities": [
-    "system:admin"
+    "system:admin",
+    "system:read"
   ],
   "method_capabilities": {
     "redis.config.get": "system:read",
@@ -39,11 +40,20 @@
     "redis.keyDelete": "system:admin",
     "redis.keyTtl": "system:admin",
     "redis.keyRename": "system:admin",
-    "redis.dbFlush": "system:admin"
+    "redis.dbFlush": "system:admin",
+    "redis.server.start": "system:admin",
+    "redis.server.stop": "system:admin",
+    "redis.server.restart": "system:admin",
+    "redis.server.reload": "system:admin",
+    "redis.server.enable": "system:admin",
+    "redis.server.disable": "system:admin",
+    "redis.server.logs": "system:read",
+    "redis.config.rewrite": "system:admin"
   },
   "methods": [
     "redis.bgsave",
     "redis.config.get",
+    "redis.config.rewrite",
     "redis.config.set",
     "redis.copy",
     "redis.dbFlush",
@@ -67,6 +77,13 @@
     "redis.persist",
     "redis.persistence",
     "redis.rename",
+    "redis.server.disable",
+    "redis.server.enable",
+    "redis.server.logs",
+    "redis.server.reload",
+    "redis.server.restart",
+    "redis.server.start",
+    "redis.server.stop",
     "redis.serverConfig.get",
     "redis.serverConfig.set",
     "redis.set",
@@ -74,7 +91,7 @@
     "redis.ttl"
   ],
   "triggers": [],
-  "requires_kore": ">=0.1.0 <0.2.0",
+  "requires_kore": ">=0.1.15 <0.2.0",
   "resources": {
     "memory_mb": 6,
     "cpu_quota": "15%",
@@ -86,5 +103,62 @@
     "data",
     "ops"
   ],
-  "size_bytes": 1550700
+  "size_bytes": 1550700,
+  "requires_root": true,
+  "root_actions": [
+    {
+      "id": "systemctl-start",
+      "argv": [
+        "systemctl",
+        "start"
+      ],
+      "timeout_s": 30,
+      "description": "启动 Redis unit（unit 由插件按受控形状追加；受保护单元在形状层拒绝）"
+    },
+    {
+      "id": "systemctl-stop",
+      "argv": [
+        "systemctl",
+        "stop"
+      ],
+      "timeout_s": 30,
+      "description": "停止 Redis unit（unit 由插件按受控形状追加；受保护单元在形状层拒绝）"
+    },
+    {
+      "id": "systemctl-restart",
+      "argv": [
+        "systemctl",
+        "restart"
+      ],
+      "timeout_s": 30,
+      "description": "重启 Redis unit（unit 由插件按受控形状追加；受保护单元在形状层拒绝）"
+    },
+    {
+      "id": "systemctl-reload",
+      "argv": [
+        "systemctl",
+        "reload"
+      ],
+      "timeout_s": 30,
+      "description": "重载 Redis unit（unit 由插件按受控形状追加；受保护单元在形状层拒绝）"
+    },
+    {
+      "id": "systemctl-enable",
+      "argv": [
+        "systemctl",
+        "enable"
+      ],
+      "timeout_s": 30,
+      "description": "开启 Redis 开机自启（unit 由插件按受控形状追加；受保护单元在形状层拒绝）"
+    },
+    {
+      "id": "systemctl-disable",
+      "argv": [
+        "systemctl",
+        "disable"
+      ],
+      "timeout_s": 30,
+      "description": "关闭 Redis 开机自启（unit 由插件按受控形状追加；受保护单元在形状层拒绝）"
+    }
+  ]
 }

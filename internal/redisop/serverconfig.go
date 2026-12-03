@@ -222,6 +222,22 @@ func (c *Client) ServerConfigSet(instance InstanceConfig, patch ServerConfigPatc
 	return ServerConfigSetResult{Instance: instance.Name, Changed: changed, Config: config}, nil
 }
 
+// RewriteConfig 把运行时配置持久化到 redis.conf（CONFIG REWRITE）。
+//
+// 只允许在 CONFIG 白名单内使用；命令本身不改运行时状态，只改磁盘配置，
+// 因此不需要额外确认令牌。失败（云托管禁用 CONFIG、配置文件只读）原样返回。
+func (c *Client) RewriteConfig(instance InstanceConfig) (ConfigRewriteResult, error) {
+	conn, err := c.dial(instance)
+	if err != nil {
+		return ConfigRewriteResult{}, err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.do("CONFIG", "REWRITE"); err != nil {
+		return ConfigRewriteResult{}, configCommandError(err, "CONFIG REWRITE")
+	}
+	return ConfigRewriteResult{Instance: instance.Name, Rewritten: true}, nil
+}
+
 // readServerConfig 在已建好的连接上读取三个白名单参数（pipeline：3 条 CONFIG GET）。
 func readServerConfig(conn *respConn) (ServerConfig, error) {
 	for _, name := range serverConfigNames {

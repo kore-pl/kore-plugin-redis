@@ -21,7 +21,7 @@ type manifestDoc struct {
 	DepthLevel         string            `json:"depth_level"`
 }
 
-// expectedMethodCapabilities 是本次评审通过的完整方法级能力表（30 条 = 28 业务 + config 两条）。
+// expectedMethodCapabilities 是本次评审通过的完整方法级能力表（38 条 = 既有 30 + 生命周期 8）。
 //
 // 口径（PLUGIN-MATURITY §2 redis 行 + §3.5 #12）：
 //   - 只读方法一律 system:read——未声明会回退插件级 system:admin，导致"看个配置也进 admin 审计"；
@@ -60,6 +60,16 @@ var expectedMethodCapabilities = map[string]string{
 	"redis.keyTtl":           "system:admin",
 	"redis.keyRename":        "system:admin",
 	"redis.dbFlush":          "system:admin",
+
+	// 生命周期（8 = 启停/自启 6 + 日志 1 + CONFIG REWRITE 1）
+	"redis.server.start":   "system:admin",
+	"redis.server.stop":    "system:admin",
+	"redis.server.restart": "system:admin",
+	"redis.server.reload":  "system:admin",
+	"redis.server.enable":  "system:admin",
+	"redis.server.disable": "system:admin",
+	"redis.server.logs":    "system:read",
+	"redis.config.rewrite": "system:admin",
 }
 
 // loadManifestFile 读取并解析清单文件；缺失或 JSON 非法直接失败。
@@ -169,8 +179,8 @@ func TestMethodCapabilitiesConsistency(t *testing.T) {
 			t.Errorf("只读方法 %s 必须显式声明 system:read（当前 %q, 声明=%v）", method, got, ok)
 		}
 	}
-	if readCount != 15 {
-		t.Errorf("只读方法数=%d，期望 15", readCount)
+	if readCount != 16 {
+		t.Errorf("只读方法数=%d，期望 16（新增 server.logs）", readCount)
 	}
 }
 

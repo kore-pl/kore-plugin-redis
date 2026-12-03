@@ -2,22 +2,27 @@
 
 语言：[简体中文](docs/DETAIL.md) · [English](docs/DETAIL.en.md) · [Español](docs/DETAIL.es.md) · [Français](docs/DETAIL.fr.md) · [Deutsch](docs/DETAIL.de.md) · [Русский](docs/DETAIL.ru.md) · [Português](docs/DETAIL.pt.md)
 
-Redis 管理插件（**真实连接**）：连接用户已有的 Redis 实例，提供实例探测、信息读取、键浏览、取值 / 写入 / TTL 管理、删除，以及持久化 / 内存 / 慢查询 / 单键详情四类只读运维与 **白名单化的服务端配置调整**。不内置 Redis 服务、不捆绑 `redis-server`、不引入 Redis 客户端库（G-05 无中间件 / G-17 只依赖 `kore/pkg/pluginapi`）。
+Redis **软件与实例**管理插件（**真实连接**）：实例探测、信息读取、启停/自启、日志排查、持久化 / 内存 / 慢查询 / 白名单化服务端配置调整，并提供键浏览/编辑等次级数据工作台。不内置 Redis 服务、不捆绑 `redis-server`、不引入 Redis 客户端库（G-05 无中间件 / G-17 只依赖 `kore/pkg/pluginapi`）。
 
 ## 定位与边界
 
-- **管理用户已有的 Redis**：插件只连接、读取与管理键，不安装、不启动、不停止 Redis 服务。
+- **核心对象是 Redis 软件与实例**：`server.start/stop/restart/reload/enable/disable` 经内核 root-action 通道执行 `systemctl`，低权插件不自行提权；`server.logs` 读 `journalctl`；`config.rewrite` 把运行时配置持久化到 `redis.conf`。
+- **数据工作台是次级能力**：键浏览/取值/写入/TTL 等保留可用，但不作为运维生命周期主线，也不因为「有数据面」就判定插件达标。
+- **不安装/升级 Redis 软件**：软件安装与版本升级需包管理受控面，当前按缺口记录；插件管理已安装实例。
 - **零第三方依赖**：只依赖 `kore/pkg/pluginapi` 与 Go 标准库；客户端是 `internal/redisop` 内约 200 行的最小 RESP 实现（`net.Dial` + CRLF 编解码）。
 - **不依赖 `redis-cli`**：宿主机没有 `redis-cli` 也能工作；E2E 中仅用容器内 `redis-cli` 造测试数据。
 - **短连接**：每次方法调用建立一条 TCP 连接，调用结束即关闭；无常驻连接、无后台轮询、无 goroutine 泄漏。
 
 ## 协议面
 
-`kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`；插件级能力 `system:admin` 只作为兜底，**28 个业务方法 + config 两条全部声明方法级能力**（只读 15 / 写 15，见 `info.json.method_capabilities`）；stdout 留给协议帧，日志一律写 stderr。
+`kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`；插件级能力 `system:admin` 只作为兜底，**36 个业务/生命周期方法 + config 两条全部声明方法级能力**（只读 16 / 写 22，见 `info.json.method_capabilities`）；stdout 留给协议帧，日志一律写 stderr。
 
 | 方法 | 入参 | 结果 |
 | --- | --- | --- |
 | `redis.instances` | `{}` | `{instances:[{name,host,port,reachable,version,uptime_s,error}],count}` |
+| `redis.server.start` / `stop` / `restart` / `reload` / `enable` / `disable` | `{instance?}` | `{instance,action,unit,executed,exit_code,stdout?,read_back,verified,error?}`；经内核 root-action 执行 `systemctl` 并回读 |
+| `redis.server.logs` | `{instance?,lines?}` | `{instance,unit,lines,content}`；`journalctl -u <unit>`，默认 200 行、上限 1000 |
+| `redis.config.rewrite` | `{instance?}` | `{instance,rewritten,verified}`；`CONFIG REWRITE` 持久化到 `redis.conf` |
 | `redis.info` | `{instance?}` | `{instance,server:{version,uptime_s,tcp_port},clients:{connected},memory:{used_memory_human,used_memory_peak_human,maxmemory_human},stats:{...},persistence:{rdb_last_save_time,aof_enabled},keyspace:{db0:"keys=1,expires=0"}}` |
 | `redis.keys` | `{instance?,pattern?,limit?}` | `{keys:[{key,type,ttl_s}],scanned,truncated}` |
 | `redis.get` | `{instance?,key}` | `{key,type,ttl_s,value,truncated?}` |

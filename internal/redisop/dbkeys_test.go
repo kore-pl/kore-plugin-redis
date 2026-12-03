@@ -47,8 +47,8 @@ func TestDBMethodsRegistered(t *testing.T) {
 			t.Errorf("businessVerb(%s)=(%q,%v)", m.method, verb, ok)
 		}
 	}
-	if len(Methods()) != 28 {
-		t.Errorf("业务方法数=%d，期望 28（19 既有 + 9 新增）", len(Methods()))
+	if len(Methods()) != 36 {
+		t.Errorf("业务方法数=%d，期望 36（19 既有 + 9 新增 + 8 生命周期）", len(Methods()))
 	}
 }
 

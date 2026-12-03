@@ -28,6 +28,12 @@ const (
 	EnvPort = "KORE_REDIS_PORT"
 	// EnvPasswordEnv 是主实例密码所在的环境变量名（不是密码本身）。
 	EnvPasswordEnv = "KORE_REDIS_PASSWORD_ENV"
+	// EnvService 覆盖实例对应的 systemd 单元名（空则按候选探测）。
+	EnvService = "KORE_REDIS_SERVICE"
+	// EnvSystemctl 覆盖 systemctl 路径（缺省 PATH 中的 systemctl）。
+	EnvSystemctl = "KORE_REDIS_SYSTEMCTL"
+	// EnvUnits 覆盖 systemd 单元候选（逗号分隔，缺省 redis-server,redis,valkey）。
+	EnvUnits = "KORE_REDIS_UNITS"
 
 	defaultHost = "127.0.0.1"
 	defaultPort = 6379
@@ -125,6 +131,22 @@ func loadConfig() (config, error) {
 	if cfg.socket == "" {
 		return config{}, fmt.Errorf("缺少环境变量 KORE_PLUGIN_SOCK")
 	}
+	// 生命周期面：root-action 通道由 supervisor 注入；systemctl 与单元候选可覆盖。
+	systemctlBin := strings.TrimSpace(os.Getenv(EnvSystemctl))
+	if systemctlBin == "" {
+		systemctlBin = "systemctl"
+	}
+	unitsRaw := strings.TrimSpace(os.Getenv(EnvUnits))
+	if unitsRaw == "" {
+		unitsRaw = "redis-server,redis,valkey"
+	}
+	runtime := redisop.ServerRuntime{RootAction: rootActionFunc(), SystemctlBin: systemctlBin}
+	for _, unit := range strings.Split(unitsRaw, ",") {
+		if trimmed := strings.TrimSpace(unit); trimmed != "" {
+			runtime.UnitCandidates = append(runtime.UnitCandidates, trimmed)
+		}
+	}
+	redisop.SetServerRuntime(runtime)
 	return cfg, nil
 }
 
@@ -289,6 +311,7 @@ func buildInstances(values fileValues) []redisop.InstanceConfig {
 	if primaryPassword == "" {
 		primaryPassword = envs[redisop.DefaultInstanceName]
 	}
+	service := strings.TrimSpace(os.Getenv(EnvService))
 	instances := []redisop.InstanceConfig{{
 		Name:        redisop.DefaultInstanceName,
 		Host:        values.Host,
@@ -297,6 +320,7 @@ func buildInstances(values fileValues) []redisop.InstanceConfig {
 		Password:    values.Password,
 		DB:          values.DB,
 		TimeoutS:    values.TimeoutS,
+		SystemdUnit: service,
 	}}
 	for _, item := range values.Instances {
 		spec, err := redisop.ParseInstanceSpec(item)
@@ -307,6 +331,7 @@ func buildInstances(values fileValues) []redisop.InstanceConfig {
 		// 库号与超时是连接级设置，对全部实例生效（附加实例只描述地址与密码来源）。
 		spec.DB = values.DB
 		spec.TimeoutS = values.TimeoutS
+		spec.SystemdUnit = service
 		instances = append(instances, spec)
 	}
 	return instances

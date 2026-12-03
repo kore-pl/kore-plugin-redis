@@ -95,6 +95,9 @@ type InstanceConfig struct {
 	DB int
 	// TimeoutS 是本次连接与命令的超时秒数（0 表示沿用客户端默认值）；来自配置契约的 timeout_s。
 	TimeoutS int
+	// SystemdUnit 是该实例对应的 systemd 单元名（可选）。空值时按候选探测，
+	// 用于 server.start/stop/restart 等生命周期动作。
+	SystemdUnit string
 }
 
 // Addr 返回 host:port 形式的连接地址（IPv6 自动加方括号）。

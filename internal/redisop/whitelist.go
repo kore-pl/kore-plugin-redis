@@ -153,12 +153,22 @@ func checkCommandAllowed(args []string) error {
 
 // checkConfigArgs 校验 CONFIG 子命令：GET 只读白名单参数、SET 只写白名单参数。
 func checkConfigArgs(args []string) error {
-	if len(args) < 3 {
+	if len(args) < 2 {
 		return opErrorf(pluginapi.E_UNSUPPORTED,
-			"CONFIG 只支持 GET <参数> 与 SET <参数> <值>（GET 白名单：maxmemory / maxmemory-policy / timeout / databases；"+
+			"CONFIG 只支持 GET <参数> / SET <参数> <值> / REWRITE（GET 白名单：maxmemory / maxmemory-policy / timeout / databases；"+
 				"SET 白名单：maxmemory / maxmemory-policy / timeout）")
 	}
 	subcommand := strings.ToUpper(args[1])
+	if subcommand == "REWRITE" {
+		if len(args) != 2 {
+			return opErrorf(pluginapi.E_UNSUPPORTED, "CONFIG REWRITE 不接受额外参数，收到 %v", args)
+		}
+		return nil
+	}
+	if len(args) < 3 {
+		return opErrorf(pluginapi.E_UNSUPPORTED,
+			"CONFIG %s 需要参数（GET <参数> / SET <参数> <值>）", subcommand)
+	}
 	name := strings.ToLower(args[2])
 	switch subcommand {
 	case "GET":
@@ -185,7 +195,7 @@ func checkConfigArgs(args []string) error {
 		return nil
 	default:
 		return opErrorf(pluginapi.E_UNSUPPORTED,
-			"CONFIG 只支持 GET / SET，收到 %q；CONFIG REWRITE / RESETSTAT 等不开放", args[1])
+			"CONFIG 只支持 GET / SET / REWRITE，收到 %q；CONFIG RESETSTAT 等不开放", args[1])
 	}
 }
 
