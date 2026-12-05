@@ -1,20 +1,25 @@
 //go:build linux
 
-// 真实 cgroup OOM 用例：systemd-run --user --scope -p MemoryMax=32M 把替身上游关进
-// 32 MiB 的 cgroup；替身是真实 OS 进程——监听真实 TCP、收到生产客户端命令后申请并
-// 触碰 128 MiB，由内核 OOM killer 以 SIGKILL 终止；生产 RESP 客户端读到上游中断
-// （EOF / 连接重置）返回可读 E_UPSTREAM，无结果体。
+// 真实 cgroup 内存软限用例：资源红线是目标，不是斩杀线。
 //
-// 取证四层：
-//   - 限额级：替身在 scope 内读 /sys/fs/cgroup/.../memory.max == 33554432、swap.max == 0；
-//   - 内核级：systemd-run 的 WaitStatus.Signaled()==true 且 Signal()==SIGKILL；
-//   - 方法级：redisop.Call 返回 E_UPSTREAM + 原生传输错误原文，无结果体，不落超时分支；
-//   - 清理级：--collect 后 transient unit 无残留（LoadState=not-found、无同前缀 scope），
-//     替身进程已回收（kill(pid,0)=ESRCH）。
+// 旧实现用 systemd 瞬时 scope 施加 MemoryMax=32M + MemorySwapMax=0，让上游替身撞上
+// 硬限被内核 memcg OOM 杀死，并断言 SIGKILL / oom_kill≥1。这与「被动被杀在任何情况下
+// 都不允许」冲突，已整体重写。
 //
-// 环境不具备（无 systemd-run / 无 python3 / 无 user bus / MemoryMax 不生效）时先 probe，
-// 不可用则 skip 并打印复现命令与原文；probe 通过后的实跑失败一律 FAIL——不拿 skip
-// 冒充通过，也不把「未限额的正常退出」当 OOM。
+// 新实现只施加 memory.high 软限（公共基础设施见 cgroup_softlimit_test.go）：
+//  1. 在当前进程所属 cgroup 的可写祖先上直接建委派子树（不经 systemd），
+//     memory.max / memory.swap.max 显式钉在 max——内核没有可执行的斩杀线；
+//  2. 启动器 shell 先把自身 pid 登记进子树，再把软限设为「当前用量 + 4 MiB」，
+//     最后 exec python3 跑真实 RESP 替身；替身启动即分配并触碰约 8 MiB，必然越过
+//     软限被节流，但不会被杀；
+//  3. 观测到 memory.events.high ≥1 后把软限升到 64 MiB（仍只写 memory.high），
+//     让生产调用正常完成；
+//  4. 生产 redisop.Info 照常执行，断言解析出的版本正确，且 high ≥1、oom / oom_kill
+//     恒为 0、替身进程存活、结束后无残留 cgroup pid。
+//
+// 依赖 cgroup v2 + 已委派 memory 控制器的祖先；环境不具备时 skip 并打印原因。
+// 真实注入仍由 KORE_REAL_FAULT=1 门控，单独验收命令：
+// `KORE_REAL_FAULT=1 go test -count=1 -run TestRealCgroup ./tests/fault/`
 package fault
 
 import (
@@ -24,119 +29,192 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/pengtang1024/kore-plugin-redis/internal/redisop"
-	"github.com/pengtang1024/kore/pkg/pluginapi"
 )
 
 const (
-	// realCgroupMemoryMax 是 scope 的内存上限（内核按 MiB 计，28 MiB 不足以容纳
-	// redis-server / 替身的分配，故用 32M 与 ADR-0070 的 waf 口径一致）。
-	realCgroupMemoryMax = "32M"
-	// realCgroupMaxBytes 是 MemoryMax=32M 在 scope 内 memory.max 的字节值。
-	realCgroupMaxBytes = "33554432"
-	// realCgroupUnitPrefix 是本用例建的 transient scope 前缀（无残留核对用）。
-	// 与 newFaultScopeUnit 共用同一前缀，保证「命名改了、残留核对仍指着真实单元」；
-	// 若两边脱钩，残留断言会扫空而变成永远通过——那是放宽判据，绝对不允许。
-	realCgroupUnitPrefix = faultScopeUnitPrefix
+	// cgroupSoftHeadroom 是软限余量：python 解释器启动就会越过它，必然触发高水位
+	// 节流，但 memory.high 不会杀进程。
+	cgroupSoftHeadroom = 4 << 20
+	// cgroupRelaxedHigh 是观测到高水位后放开到的软限：给生产调用足够空间完成，
+	// 同时保持「非 max」，让软限事实在 memory.events 里留痕。
+	cgroupRelaxedHigh = 64 << 20
 
-	// realCgroupReadyBudget 是替身就绪（监听 + 写限额证据）的上限。
-	realCgroupReadyBudget = 10 * time.Second
-	// realCgroupCallTimeoutS 是生产客户端超时：远大于 OOM 触发时间，避免把
-	// 「客户端超时」误当成 OOM 证据。
+	// realCgroupReadyBudget 是替身就绪（监听 + 写完 READY）的上限。
+	realCgroupReadyBudget = 30 * time.Second
+	// realCgroupCallTimeoutS 是生产客户端超时：软限已放开，10s 足够完成 INFO。
 	realCgroupCallTimeoutS = 10
+
+	// realCgroupStubVersion 是替身 INFO 上报的版本，用于核对生产解析结果。
+	realCgroupStubVersion = "7.0.0"
 )
 
-// cgroupProbeCode 在 scope 内打印自身 cgroup 的 memory.max / memory.swap.max：
-// 只有这两个值真的被 systemd-run 写进限额，才允许进入真实 OOM 断言。
-const cgroupProbeCode = `cg="/sys/fs/cgroup"+[l.split(":")[2] for l in open("/proc/self/cgroup") if l.startswith("0::")][0].strip()
-print("memory.max="+open(cg+"/memory.max").read().strip(),"memory.swap.max="+open(cg+"/memory.swap.max").read().strip())`
+// cgroupRESPStubCode 是真实 RESP 替身：进程启动即分配并触碰约 8 MiB（越过软限被
+// 节流但不会被杀），写 READY 标志后监听 TCP，按最小 RESP 协议应答 INFO/PING。
+// 应答完一个连接后继续 accept，保持存活，直到父用例 SIGTERM 回收。
+const cgroupRESPStubCode = `import socket, sys
 
-// cgroupOOMStubCode 是 OOM 替身：先把自身 cgroup 限额写进 ready 文件（父进程核对），
-// 再监听 TCP、接受生产客户端连接并读完命令，最后申请并触碰 128 MiB 触发真实 OOM。
-// 若限额未生效，分配会成功并写 survived 标志——父用例据此判 FAIL，而不是静默通过。
-const cgroupOOMStubCode = `import socket,sys
-port=int(sys.argv[1]);ready=sys.argv[2]
-cg="/sys/fs/cgroup"+[l.split(":")[2] for l in open("/proc/self/cgroup") if l.startswith("0::")][0].strip()
-mem=open(cg+"/memory.max").read().strip();swp=open(cg+"/memory.swap.max").read().strip()
-s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("127.0.0.1",port));s.listen(1)
-f=open(ready,"w");f.write("memory.max=%s memory.swap.max=%s\n"%(mem,swp));f.close()
-c,_=s.accept();c.recv(65536)
-x=bytearray(134217728)
-for i in range(0,len(x),4096):x[i]=1
-open(ready+".survived","w").write("survived")`
+port = int(sys.argv[1])
+ready = sys.argv[2]
+version = sys.argv[3]
 
-// TestRealCgroupOOMReadableFailure 真实 cgroup OOM：32 MiB scope 内替身上游被内核
-// OOM SIGKILL，生产 redis.info 返回可读 E_UPSTREAM + 原生传输错误原文，无结果体；
-// 结束后 transient scope 无残留、替身进程已回收。
-func TestRealCgroupOOMReadableFailure(t *testing.T) {
+payload = bytearray(8 * 1024 * 1024)
+for offset in range(0, len(payload), 4096):
+    payload[offset] = 1
+
+info = "\r\n".join([
+    "# Server",
+    "redis_version:" + version,
+    "redis_mode:standalone",
+    "tcp_port:%d" % port,
+    "uptime_in_seconds:42",
+    "# Clients",
+    "connected_clients:1",
+    "# Memory",
+    "used_memory_human:8.00M",
+    "used_memory_peak_human:8.00M",
+    "maxmemory_human:0B",
+    "# Stats",
+    "total_connections_received:1",
+    "total_commands_processed:1",
+    "keyspace_hits:0",
+    "keyspace_misses:0",
+    "# Persistence",
+    "rdb_last_save_time:1700000000",
+    "aof_enabled:0",
+    "# Keyspace",
+    "db0:keys=1,expires=0,avg_ttl=0",
+    "",
+]).encode()
+
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("127.0.0.1", port))
+server.listen(4)
+
+with open(ready, "w") as handle:
+    handle.write("READY\n")
+sys.stdout.write("READY\n")
+sys.stdout.flush()
+
+
+def read_command(stream):
+    header = stream.readline()
+    if not header:
+        return None
+    if not header.startswith(b"*"):
+        return []
+    count = int(header[1:].strip())
+    args = []
+    for _ in range(count):
+        size_line = stream.readline()
+        if not size_line:
+            return None
+        size = int(size_line[1:].strip())
+        args.append(stream.read(size + 2)[:size])
+    return args
+
+
+while True:
+    conn, _ = server.accept()
+    stream = conn.makefile("rb")
+    while True:
+        args = read_command(stream)
+        if args is None:
+            break
+        name = args[0].upper() if args else b""
+        if name == b"INFO":
+            conn.sendall(b"$%d\r\n" % len(info) + info + b"\r\n")
+        elif name == b"PING":
+            conn.sendall(b"+PONG\r\n")
+        elif name == b"QUIT":
+            conn.sendall(b"+OK\r\n")
+            break
+        else:
+            conn.sendall(b"+OK\r\n")
+    stream.close()
+    conn.close()
+`
+
+// writeCgroupLauncher 写启动器 shell：先把自身 pid 登记进委派子树，再把 memory.high
+// 设为「当前用量 + 4 MiB」（若尚未设置），最后 exec python3 跑 RESP 替身。
+// 登记发生在 exec 之前，因此替身从第一行代码起就在软限内。
+func writeCgroupLauncher(t *testing.T, dir, cgroupDir, python3, stub string, port int, ready, version string) string {
+	t.Helper()
+	body := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$$" > %s
+if [ "$(cat %s)" = "max" ]; then
+  cur=$(cat %s)
+  echo $((cur + %d)) > %s
+fi
+exec %s %s %d %s %s
+`, quoteShellArg(filepath.Join(cgroupDir, "cgroup.procs")),
+		quoteShellArg(filepath.Join(cgroupDir, "memory.high")),
+		quoteShellArg(filepath.Join(cgroupDir, "memory.current")),
+		cgroupSoftHeadroom,
+		quoteShellArg(filepath.Join(cgroupDir, "memory.high")),
+		quoteShellArg(python3),
+		quoteShellArg(stub),
+		port,
+		quoteShellArg(ready),
+		quoteShellArg(version))
+	return writeExecutable(t, filepath.Join(dir, "launch-cgroup-stub"), body)
+}
+
+// TestRealCgroupMemoryHighSoftLimit 真实 cgroup 内存软限（RESP 上游路径）：
+// 委派子树内先收紧 memory.high，观测到节流后放开到 64 MiB；生产 redis.info 照常
+// 执行。断言内核高水位节流真的发生、oom / oom_kill 恒为 0、替身存活且版本可解析。
+func TestRealCgroupMemoryHighSoftLimit(t *testing.T) {
 	redisRequireRealFault(t)
-	probeRealCgroupOOM(t)
+	python3 := redisRequireBin(t, "python3", "复现命令 `python3 <RESP 替身>`（真实软限用例需要一个 python3 解释器）")
+	cgroupDir := createFaultCgroup(t, "redis")
 
-	python := redisRequireBin(t, "python3",
-		"复现命令 `systemd-run --user --scope --collect -p MemoryMax=32M -p MemorySwapMax=0 python3 -c 'x=bytearray(134217728)'`")
 	dir := t.TempDir()
 	port := freeTCPPort(t)
-	ready := filepath.Join(dir, "oom.ready")
-	survived := ready + ".survived"
-	logPath := filepath.Join(dir, "oom.log")
+	ready := filepath.Join(dir, "stub.ready")
+	logPath := filepath.Join(dir, "stub.log")
 	logFile, err := os.Create(logPath)
 	if err != nil {
-		t.Fatalf("创建子进程日志失败：%v", err)
+		t.Fatalf("创建替身日志失败：%v", err)
 	}
 	defer func() { _ = logFile.Close() }()
 
-	unit := newFaultScopeUnit("oom")
-	registerFaultScopeCleanup(t, unit)
-	args := cgroupRunArgs(unit, python, "-c", cgroupOOMStubCode, strconv.Itoa(port), ready)
-	cmd := exec.Command("systemd-run", args...)
+	stub := writeExecutable(t, filepath.Join(dir, "resp_stub.py"), cgroupRESPStubCode)
+	launcher := writeCgroupLauncher(t, dir, cgroupDir, python3, stub, port, ready, realCgroupStubVersion)
+
+	cmd := exec.Command(launcher)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("启动真实 cgroup scope 失败：%v", err)
+		t.Fatalf("启动 cgroup 软限替身失败：%v", err)
 	}
+	pid := cmd.Process.Pid
 	waited := false
-	t.Cleanup(func() {
+	stopStub := func() {
 		if waited {
-			// 正常路径走完（Wait 已收），只需清 failed 记账。
-			resetFailedFaultScope(unit)
 			return
 		}
-		_ = exec.Command("systemctl", "--user", "stop", unit).Run()
-		// stop 只停单元、不清 failed 记账：OOM 产物必须 reset-failed 才算收干净。
-		resetFailedFaultScope(unit)
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-	})
+		stopPluginGracefully(t, cmd)
+		waited = true
+	}
+	t.Cleanup(stopStub)
 
-	// 就绪证据：替身已在 scope 内监听，并把它看到的限额写进 ready 文件。
+	// 就绪证据：替身已在子树内分配并监听。
 	waitForFile(t, ready, realCgroupReadyBudget, logPath)
-	readyText, err := os.ReadFile(ready)
-	if err != nil {
-		t.Fatalf("读取 cgroup 限额证据失败：%v", err)
-	}
-	maxValue, swapValue := cgroupValues(string(readyText))
-	if maxValue != realCgroupMaxBytes {
-		t.Fatalf("scope 内 memory.max=%q，期望 %q（证据：%s）", maxValue, realCgroupMaxBytes, strings.TrimSpace(string(readyText)))
-	}
-	if swapValue != "0" {
-		t.Fatalf("scope 内 memory.swap.max=%q，期望 0（证据：%s）", swapValue, strings.TrimSpace(string(readyText)))
-	}
 
-	pid := cmd.Process.Pid
-	if pid <= 0 {
-		t.Fatal("cgroup 替身没有有效 PID")
-	}
-	if err := syscall.Kill(pid, 0); err != nil {
-		t.Fatalf("cgroup 替身 pid=%d 启动后不可见：%v", pid, err)
-	}
+	// 内核事实：软限真的触发（节流 / 回收），但没有任何 OOM 斩杀。
+	events := waitCgroupHigh(t, cgroupDir, 1, realCgroupReadyBudget)
+
+	// 软限触发时替身必须仍然存活：节流不得演变成被动斩杀。
+	requireProcessAlive(t, pid, readTextFile(logPath))
+
+	// 观测到高水位后放开软限（只写 memory.high，仍无硬限），让生产调用完成。
+	writeMemoryHigh(t, cgroupDir, cgroupRelaxedHigh)
 
 	instances := []redisop.InstanceConfig{
 		{Name: "default", Host: "127.0.0.1", Port: port, TimeoutS: realCgroupCallTimeoutS},
@@ -144,148 +222,65 @@ func TestRealCgroupOOMReadableFailure(t *testing.T) {
 	begin := time.Now()
 	raw, perr := redisop.Call("redis.info", json.RawMessage(`{}`), instances, nil)
 	elapsed := time.Since(begin)
-
-	// 内核级：替身被 SIGKILL（OOM killer）终止，而不是正常退出。
-	waitErr := cmd.Wait()
-	waited = true
-	status := requireKilledBySIGKILL(t, waitErr)
-	_ = status
-	if _, statErr := os.Stat(survived); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("替身在 32 MiB scope 内完成了 128 MiB 分配（限额未生效，stat err=%v）", statErr)
+	if perr != nil {
+		t.Fatalf("软限节流下 redis.info 失败（应正常返回）：%s（%q）；替身日志：%s",
+			perr.Code, perr.Message, readTextFile(logPath))
+	}
+	var info redisop.InfoResult
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatalf("解析 redis.info 结果失败：%v；raw=%s", err, raw)
+	}
+	if info.Server.Version != realCgroupStubVersion {
+		t.Fatalf("INFO 解析版本=%q，期望 %q；raw=%s", info.Server.Version, realCgroupStubVersion, raw)
 	}
 
-	// 方法级：必须是可读的上游中断，且没有结果体。
-	if perr == nil {
-		t.Fatalf("上游被 OOM 杀死后 redis.info 返回成功（静默成功）：%s", raw)
+	// 生产调用结束后复核内核计数：终态不得出现任何 OOM 事件。
+	events = readCgroupEvents(t, cgroupDir)
+	if events.High < 1 {
+		t.Fatalf("memory.events high=%d，期望 ≥1（软限未触发，用例没有验证到节流）\n%s", events.High, events.raw)
 	}
-	if raw != nil {
-		t.Fatalf("故障时不得返回结果体：%s", raw)
+	if events.OOM != 0 || events.OOMKill != 0 {
+		t.Fatalf("软限期间出现 OOM 事件（违反资源红线）：oom=%d oom_kill=%d\n%s",
+			events.OOM, events.OOMKill, events.raw)
 	}
-	if perr.Code != pluginapi.E_UPSTREAM {
-		t.Fatalf("错误码=%q，期望 %q（message=%q）", perr.Code, pluginapi.E_UPSTREAM, perr.Message)
-	}
-	if !strings.Contains(perr.Message, "INFO 失败") {
-		t.Fatalf("错误信息 %q 未标明 INFO 失败（不是命令级上游中断路径）", perr.Message)
-	}
-	if !strings.Contains(perr.Message, "EOF") &&
-		!strings.Contains(perr.Message, "connection reset") &&
-		!strings.Contains(perr.Message, "broken pipe") {
-		t.Fatalf("错误信息 %q 未含原生传输中断原文（EOF / connection reset / broken pipe）", perr.Message)
-	}
-	if strings.Contains(perr.Message, "i/o timeout") || strings.Contains(perr.Message, "超时") {
-		t.Fatalf("错误落在超时分支而不是上游中断（归因错误）：%q", perr.Message)
+	if maxValue := readTextFile(filepath.Join(cgroupDir, "memory.max")); maxValue != "max" {
+		t.Fatalf("memory.max=%q，期望 max（软限用例不得设置硬限）", maxValue)
 	}
 
-	// 清理级：--collect 后无残留 scope；替身进程已回收。
-	requireNoCgroupScopeResidue(t, unit)
+	// 收尾：SIGTERM 回收替身，确认进程已回收、子树无残留 pid。
+	stopStub()
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("替身 pid=%d 未被回收（kill(pid,0)=%v，期望 ESRCH）", pid, err)
 	}
+	if !waitCgroupEmpty(cgroupDir, 2*time.Second) {
+		t.Fatalf("替身结束后子树仍有残留进程：%v", cgroupPids(cgroupDir))
+	}
 
-	t.Logf("真实 cgroup OOM 证据：scope %s 内 memory.max=%s memory.swap.max=%s；"+
-		"替身 pid=%d 在 128 MiB 分配时被内核 SIGKILL；生产 redis.info 在 %s 返回 %s（%q）；"+
-		"结果体为空；transient scope 无残留；kill(pid,0)=ESRCH",
-		unit, maxValue, swapValue, pid, elapsed.Round(time.Millisecond), perr.Code, perr.Message)
+	t.Logf("软限事实：memory.high=%s high=%d（节流次数）max=%d oom=%d oom_kill=%d；"+
+		"替身 pid=%d 存活并应答 INFO；生产 redis.info 在 %s 解析出版本 %q；子树无残留进程",
+		readTextFile(filepath.Join(cgroupDir, "memory.high")), events.High, events.Max,
+		events.OOM, events.OOMKill, pid, elapsed.Round(time.Millisecond), info.Server.Version)
 }
 
-// probeRealCgroupOOM 确认 user bus 可用、scope 能建、MemoryMax=32M/MemorySwapMax=0
-// 真实写进 cgroup；任一不满足就 skip 并打印复现命令与原文（不把环境缺失当通过）。
-func probeRealCgroupOOM(t *testing.T) {
-	t.Helper()
-	redisRequireBin(t, "systemd-run",
-		"复现命令 `systemd-run --user --scope --collect -p MemoryMax=32M -p MemorySwapMax=0 --unit=kore-cg-probe sh -c 'cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max'`（需 user bus 与 cgroup v2）")
-	python := redisRequireBin(t, "python3",
-		"复现命令 `systemd-run --user --scope --collect -p MemoryMax=32M -p MemorySwapMax=0 python3 -c 'x=bytearray(134217728)'`")
-
-	unit := newFaultScopeUnit("probe")
-	registerFaultScopeCleanup(t, unit)
-	args := cgroupRunArgs(unit, python, "-c", cgroupProbeCode)
-	out, err := exec.Command("systemd-run", args...).CombinedOutput()
-	command := "systemd-run " + strings.Join(args, " ")
+// readTextFile 读取小文本文件并去空白；失败返回空串（仅用于日志与证据打印）。
+func readTextFile(path string) string {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		_ = exec.Command("systemctl", "--user", "stop", unit).Run()
-		redisSkipRealFault(t, fmt.Sprintf(
-			"不可用环境：systemd-run --user --scope 启动失败（命令：`%s`；退出：%v；原文：%s）",
-			command, err, lastLine(string(out))))
+		return ""
 	}
-	maxValue, swapValue := cgroupValues(string(out))
-	if maxValue != realCgroupMaxBytes || swapValue != "0" {
-		_ = exec.Command("systemctl", "--user", "stop", unit).Run()
-		redisSkipRealFault(t, fmt.Sprintf(
-			"不可用环境：scope 内 memory.max=%q memory.swap.max=%q，期望 %q/0（命令：`%s`；原文：%s）",
-			maxValue, swapValue, realCgroupMaxBytes, command, lastLine(string(out))))
-	}
+	return strings.TrimSpace(string(data))
 }
 
-// cgroupRunArgs 拼出「32 MiB、禁 swap、--collect」的 user scope 启动参数。
-func cgroupRunArgs(unit, program string, programArgs ...string) []string {
-	args := []string{
-		"--user", "--quiet", "--scope", "--collect",
-		"-p", "MemoryMax=" + realCgroupMemoryMax,
-		"-p", "MemorySwapMax=0",
-		"--unit=" + unit,
-		program,
-	}
-	return append(args, programArgs...)
-}
-
-// cgroupValues 从 "memory.max=... memory.swap.max=..." 文本里取两个限额值。
-func cgroupValues(text string) (string, string) {
-	values := make(map[string]string, 4)
-	for _, field := range strings.Fields(text) {
-		if key, value, ok := strings.Cut(field, "="); ok {
-			values[key] = value
-		}
-	}
-	return values["memory.max"], values["memory.swap.max"]
-}
-
-// requireKilledBySIGKILL 断言 systemd-run（payload 已 exec 成替身进程）的退出状态
-// 是「被 SIGKILL 信号终止」，返回内核 WaitStatus 供日志使用。
-func requireKilledBySIGKILL(t *testing.T, waitErr error) syscall.WaitStatus {
+// writeExecutable 写出可执行文件（启动器需要 exec 位，替身脚本仅被解释器读取）。
+func writeExecutable(t *testing.T, path, body string) string {
 	t.Helper()
-	if waitErr == nil {
-		t.Fatal("cgroup 替身正常退出（OOM 未触发），不能当作 cgroup 超限证据")
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatalf("写文件 %s 失败：%v", path, err)
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(waitErr, &exitErr) {
-		t.Fatalf("cgroup 替身退出错误 %v 不是 *exec.ExitError", waitErr)
-	}
-	status, ok := exitErr.Sys().(syscall.WaitStatus)
-	if !ok {
-		t.Fatalf("cgroup 替身状态不是 syscall.WaitStatus：%T", exitErr.Sys())
-	}
-	if !status.Signaled() || status.Signal() != syscall.SIGKILL {
-		t.Fatalf("cgroup 替身终止状态 = %v（signaled=%v），期望 SIGKILL", status, status.Signaled())
-	}
-	return status
+	return path
 }
 
-// requireNoCgroupScopeResidue 断言 --collect 的 transient scope 已被 systemd 回收：
-// LoadState=not-found，且同前缀 scope 列表为空。保留窗口给 systemd 异步 GC，超时即残留。
-func requireNoCgroupScopeResidue(t *testing.T, unit string) {
-	t.Helper()
-	const budget = 3 * time.Second
-	deadline := time.Now().Add(budget)
-	last := ""
-	for time.Now().Before(deadline) {
-		out, err := exec.Command("systemctl", "--user", "show", unit, "-p", "LoadState", "--value").CombinedOutput()
-		last = strings.TrimSpace(string(out))
-		if err != nil || last == "not-found" || last == "" {
-			listOut, listErr := exec.Command("systemctl", "--user", "list-units", "--all",
-				"--no-legend", "--plain", realCgroupUnitPrefix+"*").CombinedOutput()
-			if listErr == nil {
-				// 只认本进程的单元：同前缀的并发跑不该由本用例判红，但本进程的
-				// 残留一条都不能放过（比原先「全前缀非空即红」更精确，不是放宽）。
-				for _, line := range strings.Split(strings.TrimSpace(string(listOut)), "\n") {
-					if strings.Contains(line, fmt.Sprintf("-%d-", os.Getpid())) && strings.TrimSpace(line) != "" {
-						t.Fatalf("transient scope 已回收但本进程同前缀 scope 仍有残留：\n%s", line)
-					}
-				}
-			}
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatalf("transient scope %s 在 %s 后仍残留（LoadState=%q）；--collect 未生效", unit, budget, last)
+// quoteShellArg 把路径单引号转义，嵌入 sh 命令时保持字面量。
+func quoteShellArg(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
