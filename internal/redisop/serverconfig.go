@@ -75,14 +75,14 @@ func callServerConfigSet(raw json.RawMessage, instances []InstanceConfig, exec E
 func decodeServerConfigPatch(raw json.RawMessage) (string, ServerConfigPatch, []string, *pluginapi.Error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return "", ServerConfigPatch{}, nil, invalid("缺少必填参数对象")
+		return "", ServerConfigPatch{}, nil, invalid("缺少必填参数对象，请补充参数后重试")
 	}
 	if trimmed[0] != '{' {
-		return "", ServerConfigPatch{}, nil, invalid("params 必须是 JSON 对象")
+		return "", ServerConfigPatch{}, nil, invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
-		return "", ServerConfigPatch{}, nil, invalid("params 解析失败: " + err.Error())
+		return "", ServerConfigPatch{}, nil, invalid("params 解析失败，请检查格式后重试: " + err.Error())
 	}
 	// 固定顺序处理键，保证同样的输入总得到同一条错误（map 遍历随机）。
 	keys := make([]string, 0, len(fields))
@@ -99,7 +99,7 @@ func decodeServerConfigPatch(raw json.RawMessage) (string, ServerConfigPatch, []
 		switch key {
 		case "instance":
 			if err := strictJSON(value, &instanceName); err != nil {
-				return "", ServerConfigPatch{}, nil, invalid("instance 必须是字符串: " + err.Error())
+				return "", ServerConfigPatch{}, nil, invalid("instance 必须是字符串，请改为字符串后重试: " + err.Error())
 			}
 			if instanceName != "" {
 				if err := ValidateInstanceName(instanceName); err != nil {
@@ -116,7 +116,7 @@ func decodeServerConfigPatch(raw json.RawMessage) (string, ServerConfigPatch, []
 					"maxmemory 必须是非负整数或带 kb/mb/gb 后缀（如 \"268435456\" / \"256mb\"），收到 " + strconv.Quote(text))
 			}
 			if patch.MaxMemory != nil {
-				return "", ServerConfigPatch{}, nil, invalid("maxmemory 重复提交")
+				return "", ServerConfigPatch{}, nil, invalid("maxmemory 重复提交，请只提交一次后重试")
 			}
 			normalized := strings.ToLower(text)
 			patch.MaxMemory = &normalized
@@ -136,7 +136,7 @@ func decodeServerConfigPatch(raw json.RawMessage) (string, ServerConfigPatch, []
 		case "timeout":
 			var seconds int
 			if err := strictJSON(value, &seconds); err != nil {
-				return "", ServerConfigPatch{}, nil, invalid("timeout 必须是整数秒: " + err.Error())
+				return "", ServerConfigPatch{}, nil, invalid("timeout 必须是整数秒，请改为整数后重试: " + err.Error())
 			}
 			if seconds < 0 || seconds > maxServerConfigTimeout {
 				return "", ServerConfigPatch{}, nil, invalid(fmt.Sprintf(

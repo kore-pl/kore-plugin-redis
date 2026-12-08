@@ -23,7 +23,7 @@ func callSlowlog(raw json.RawMessage, instances []InstanceConfig, exec Executor)
 		limit = defaultSlowlogLimit
 	}
 	if limit > maxSlowlogLimit {
-		return nil, invalid("limit 超过上限 " + strconv.Itoa(maxSlowlogLimit))
+		return nil, invalid("limit 超过上限，请调小后重试，上限 " + strconv.Itoa(maxSlowlogLimit))
 	}
 	result, err := exec.Slowlog(instance, limit)
 	if err != nil {

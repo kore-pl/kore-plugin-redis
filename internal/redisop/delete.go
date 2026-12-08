@@ -18,10 +18,10 @@ func callDelete(raw json.RawMessage, instances []InstanceConfig, exec Executor) 
 		return nil, perr
 	}
 	if len(p.Keys) == 0 {
-		return nil, invalid("keys 不能为空")
+		return nil, invalid("keys 不能为空，请填写键名后重试")
 	}
 	if len(p.Keys) > maxDeleteKeys {
-		return nil, invalid("keys 超过上限 " + strconv.Itoa(maxDeleteKeys))
+		return nil, invalid("keys 超过上限，请分批重试，上限 " + strconv.Itoa(maxDeleteKeys))
 	}
 	seen := make(map[string]struct{}, len(p.Keys))
 	for _, key := range p.Keys {
@@ -29,7 +29,7 @@ func callDelete(raw json.RawMessage, instances []InstanceConfig, exec Executor) 
 			return nil, perr
 		}
 		if _, duplicate := seen[key]; duplicate {
-			return nil, invalid("keys 含重复键: " + key)
+			return nil, invalid("keys 含重复键，请去重后重试: " + key)
 		}
 		seen[key] = struct{}{}
 	}

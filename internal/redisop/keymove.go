@@ -70,14 +70,14 @@ func callRename(raw json.RawMessage, instances []InstanceConfig, exec Executor) 
 		return nil, perr
 	}
 	if p.Key == p.NewKey {
-		return nil, invalid("new_key 不能与 key 相同（改名目标必须是不同的键）")
+		return nil, invalid("new_key 不能与 key 相同（改名目标必须是不同的键），请换一个目标键名后重试")
 	}
 	nx := true
 	if p.NX != nil {
 		nx = *p.NX
 	}
 	if !nx && !p.Confirm {
-		return nil, invalid("覆盖已有键不可恢复：nx:false 必须同时传 confirm:true")
+		return nil, invalid("覆盖已有键不可恢复：nx:false 必须同时传 confirm:true，请确认后再提交")
 	}
 	if perr := bigKeyGate(exec, instance, p.Key, p.Confirm); perr != nil {
 		return nil, perr
@@ -106,7 +106,7 @@ func callMove(raw json.RawMessage, instances []InstanceConfig, exec Executor) (j
 		return nil, perr
 	}
 	if p.DB < 0 || p.DB > maxMoveDBIndex {
-		return nil, invalid("db 必须在 0-" + strconv.Itoa(maxMoveDBIndex) + " 之间（Redis 默认 16 个库）")
+		return nil, invalid("请检查库号，db 必须在 0-" + strconv.Itoa(maxMoveDBIndex) + " 之间（Redis 默认 16 个库）")
 	}
 	result, err := exec.Move(instance, p.Key, p.DB)
 	if err != nil {
@@ -139,17 +139,17 @@ func callCopy(raw json.RawMessage, instances []InstanceConfig, exec Executor) (j
 		return nil, perr
 	}
 	if p.Key == p.Dest {
-		return nil, invalid("dest 不能与 key 相同（复制目标是另一个键）")
+		return nil, invalid("dest 不能与 key 相同（复制目标是另一个键），请换一个目标键名后重试")
 	}
 	destDB := -1
 	if p.DB != nil {
 		if *p.DB < 0 || *p.DB > maxMoveDBIndex {
-			return nil, invalid("db 必须在 0-" + strconv.Itoa(maxMoveDBIndex) + " 之间")
+			return nil, invalid("请检查库号，db 必须在 0-" + strconv.Itoa(maxMoveDBIndex) + " 之间")
 		}
 		destDB = *p.DB
 	}
 	if p.Replace && !p.Confirm {
-		return nil, invalid("replace:true 会覆盖目标键且不可恢复：必须同时传 confirm:true")
+		return nil, invalid("replace:true 会覆盖目标键且不可恢复：必须同时传 confirm:true，请确认后再提交")
 	}
 	if perr := bigKeyGate(exec, instance, p.Key, p.Confirm); perr != nil {
 		return nil, perr

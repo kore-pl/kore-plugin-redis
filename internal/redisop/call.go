@@ -234,13 +234,13 @@ func unsupported(msg string) *pluginapi.Error {
 func decodeParams(raw json.RawMessage, target any) *pluginapi.Error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return invalid("缺少必填参数对象")
+		return invalid("缺少必填参数对象，请补充参数后重试")
 	}
 	if trimmed[0] != '{' {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	if err := json.Unmarshal(trimmed, target); err != nil {
-		return invalid("params 解析失败: " + err.Error())
+		return invalid("params 解析失败，请检查格式后重试: " + err.Error())
 	}
 	return nil
 }
@@ -252,11 +252,11 @@ func decodeObjectOrEmpty(raw json.RawMessage) *pluginapi.Error {
 		return nil
 	}
 	if trimmed[0] != '{' {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	var probe struct{}
 	if err := json.Unmarshal(trimmed, &probe); err != nil {
-		return invalid("params 解析失败: " + err.Error())
+		return invalid("params 解析失败，请检查格式后重试: " + err.Error())
 	}
 	return nil
 }
@@ -267,19 +267,19 @@ func decodeObjectOrEmpty(raw json.RawMessage) *pluginapi.Error {
 func decodeStrictParams(raw json.RawMessage, target any) *pluginapi.Error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return invalid("缺少必填参数对象")
+		return invalid("缺少必填参数对象，请补充参数后重试")
 	}
 	if trimmed[0] != '{' {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
-		return invalid("params 校验失败: " + err.Error() +
+		return invalid("params 校验失败，请检查参数后重试: " + err.Error() +
 			"；本插件只接受方法契约声明的参数，不接受任意命令/脚本参数")
 	}
 	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-		return invalid("params 之后存在多余内容；本插件只接受单个 JSON 对象")
+		return invalid("params 之后存在多余内容；本插件只接受单个 JSON 对象，请只传一个对象后重试")
 	}
 	return nil
 }

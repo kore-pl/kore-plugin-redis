@@ -29,7 +29,7 @@ func callKeys(raw json.RawMessage, instances []InstanceConfig, exec Executor) (j
 		limit = defaultKeysLimit
 	}
 	if limit > maxKeysLimit {
-		return nil, invalid("limit 超过上限 " + strconv.Itoa(maxKeysLimit))
+		return nil, invalid("limit 超过上限，请调小后重试，上限 " + strconv.Itoa(maxKeysLimit))
 	}
 	result, err := exec.Keys(instance, pattern, limit)
 	if err != nil {

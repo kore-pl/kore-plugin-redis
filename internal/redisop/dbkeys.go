@@ -241,7 +241,7 @@ func validateKeyTypeFilter(keyType string) *pluginapi.Error {
 		return nil
 	}
 	if _, ok := keyTypes[keyType]; !ok {
-		return invalid("type=" + keyType + " 非法：只允许 string / hash / list / set / zset / stream，或省略表示不过滤")
+		return invalid("请检查类型 type=" + keyType + " 非法：只允许 string / hash / list / set / zset / stream，或省略表示不过滤")
 	}
 	return nil
 }
@@ -249,10 +249,10 @@ func validateKeyTypeFilter(keyType string) *pluginapi.Error {
 // validateKeyType 校验写入/取值必须显式给出的类型。
 func validateKeyType(keyType string) *pluginapi.Error {
 	if keyType == "" {
-		return invalid("缺少 type：string / hash / list / set / zset 必须显式指定")
+		return invalid("缺少 type：string / hash / list / set / zset 必须显式指定，请指定类型后重试")
 	}
 	if _, ok := setTypes[keyType]; !ok {
-		return invalid("type=" + keyType + " 非法：只允许 string / hash / list / set / zset")
+		return invalid("请检查类型 type=" + keyType + " 非法：只允许 string / hash / list / set / zset")
 	}
 	return nil
 }
@@ -336,7 +336,7 @@ func callKeyScan(raw json.RawMessage, instances []InstanceConfig, exec Executor)
 		page = 1
 	}
 	if page > 10000 {
-		return nil, invalid("page 超过上限 10000")
+		return nil, invalid("page 超过上限 10000，请调小页码后重试")
 	}
 	pageSize := p.PageSize
 	if pageSize <= 0 {
@@ -422,7 +422,7 @@ func callKeySet(raw json.RawMessage, instances []InstanceConfig, exec Executor) 
 		return nil, perr
 	}
 	if len(strings.TrimSpace(string(p.Value))) == 0 || string(p.Value) == "null" {
-		return nil, invalid("缺少 value：string 用字符串、hash 用 [{field,value}]、list/set 用字符串数组、zset 用 [{member,score}]")
+		return nil, invalid("缺少 value：string 用字符串、hash 用 [{field,value}]、list/set 用字符串数组、zset 用 [{member,score}]，请按上述格式填写 value")
 	}
 	if _, opErr := parseSetPayload(p.Type, p.Value); opErr != nil {
 		return nil, toProtocolError(opErr, "redis.keySet")
@@ -451,7 +451,7 @@ func callKeyDelete(raw json.RawMessage, instances []InstanceConfig, exec Executo
 		return nil, perr
 	}
 	if len(p.Keys) == 0 {
-		return nil, invalid("keys 不能为空")
+		return nil, invalid("keys 不能为空，请填写键名后重试")
 	}
 	if len(p.Keys) > maxDeleteKeys {
 		return nil, invalid(fmt.Sprintf("keys 超过上限 %d（批量删除请分批执行）", maxDeleteKeys))
@@ -462,7 +462,7 @@ func callKeyDelete(raw json.RawMessage, instances []InstanceConfig, exec Executo
 			return nil, perr
 		}
 		if _, duplicate := seen[key]; duplicate {
-			return nil, invalid("keys 含重复键: " + key)
+			return nil, invalid("keys 含重复键，请去重后重试: " + key)
 		}
 		seen[key] = struct{}{}
 	}
@@ -495,7 +495,7 @@ func callKeyTTL(raw json.RawMessage, instances []InstanceConfig, exec Executor) 
 		return nil, perr
 	}
 	if p.Seconds == nil {
-		return nil, invalid("缺少必填参数 seconds：正整数设置过期秒数，-1 表示清除 TTL（永久保留）")
+		return nil, invalid("缺少必填参数 seconds：正整数设置过期秒数，-1 表示清除 TTL（永久保留），请补充该参数后重试")
 	}
 	seconds := *p.Seconds
 	if seconds == 0 {
@@ -536,14 +536,14 @@ func callKeyRename(raw json.RawMessage, instances []InstanceConfig, exec Executo
 		return nil, perr
 	}
 	if p.Key == p.NewKey {
-		return nil, invalid("new_key 不能与 key 相同（改名目标必须是不同的键）")
+		return nil, invalid("new_key 不能与 key 相同（改名目标必须是不同的键），请换一个目标键名后重试")
 	}
 	nx := true
 	if p.NX != nil {
 		nx = *p.NX
 	}
 	if !nx && !p.Confirm {
-		return nil, invalid("覆盖已有键不可恢复：nx:false 必须同时传 confirm:true")
+		return nil, invalid("覆盖已有键不可恢复：nx:false 必须同时传 confirm:true，请确认后再提交")
 	}
 	result, err := exec.KeyRename(dbInstance(instance, p.DB), p.Key, p.NewKey, nx)
 	if err != nil {
@@ -578,17 +578,17 @@ func callDBFlush(raw json.RawMessage, instances []InstanceConfig, exec Executor)
 	}
 	want := dbFlushConfirmText(p.DB)
 	if strings.TrimSpace(p.ConfirmText) != want {
-		return nil, invalid("第二级确认短语不匹配：confirm_text 必须逐字等于 \"" + want + "\"")
+		return nil, invalid("第二级确认短语不匹配，请核对后重试：confirm_text 必须逐字等于 \"" + want + "\"")
 	}
 	note := strings.TrimSpace(p.AuditNote)
 	if note == "" {
 		return nil, invalid("请填写 audit_note（操作原因，至少 2 个字符），本次清库会写入审计日志")
 	}
 	if len([]rune(note)) < 2 {
-		return nil, invalid("audit_note 至少 2 个字符：说明为什么清空这个库")
+		return nil, invalid("audit_note 至少 2 个字符：说明为什么清空这个库，请补充说明后重试")
 	}
 	if len([]rune(note)) > 200 {
-		return nil, invalid("audit_note 超过 200 字符上限")
+		return nil, invalid("audit_note 超过 200 字符上限，请精简说明后重试")
 	}
 	result, err := exec.DBFlush(dbInstance(instance, p.DB))
 	if err != nil {

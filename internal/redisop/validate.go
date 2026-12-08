@@ -195,13 +195,13 @@ func parsePort(text string) (int, error) {
 // validatePattern 校验 SCAN MATCH 模式：非空、≤256 字节、无 NUL。
 func validatePattern(pattern string) *pluginapi.Error {
 	if pattern == "" {
-		return invalid("pattern 不能为空")
+		return invalid("pattern 不能为空，请填写匹配模式后重试")
 	}
 	if len(pattern) > maxPatternLen {
 		return invalid(fmt.Sprintf("pattern 超过 %d 字节上限", maxPatternLen))
 	}
 	if strings.ContainsRune(pattern, 0) {
-		return invalid("pattern 含 NUL 字节")
+		return invalid("pattern 含 NUL 字节，请去掉该字符后重试")
 	}
 	return nil
 }
@@ -209,13 +209,13 @@ func validatePattern(pattern string) *pluginapi.Error {
 // validateKey 校验单个键：非空、≤1024 字节、无 NUL。
 func validateKey(key string) *pluginapi.Error {
 	if key == "" {
-		return invalid("key 不能为空")
+		return invalid("key 不能为空，请填写键名后重试")
 	}
 	if len(key) > maxKeyLen {
 		return invalid(fmt.Sprintf("key 超过 %d 字节上限", maxKeyLen))
 	}
 	if strings.ContainsRune(key, 0) {
-		return invalid("key 含 NUL 字节")
+		return invalid("key 含 NUL 字节，请去掉该字符后重试")
 	}
 	return nil
 }

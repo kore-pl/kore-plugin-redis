@@ -83,18 +83,18 @@ func handleConfigSet(params json.RawMessage, cfg *config) (json.RawMessage, *plu
 		return nil, perr
 	}
 	if len(p.Values) == 0 || string(p.Values) == "null" || p.Values[0] != '{' {
-		return nil, invalid("values 必须是 JSON 对象")
+		return nil, invalid("values 必须是 JSON 对象，请改为对象后重试")
 	}
 	merged := cfg.values
 	if err := strictDecode(p.Values, &merged); err != nil {
-		return nil, invalid("配置值非法: " + err.Error())
+		return nil, invalid("配置值非法，请检查配置项后重试: " + err.Error())
 	}
 	if merged.Password == plugincfg.SensitivePlaceholder {
 		merged.Password = cfg.values.Password
 	}
 	normalized, err := validateValues(merged)
 	if err != nil {
-		return nil, invalid("Redis 设置非法: " + err.Error())
+		return nil, invalid("Redis 设置非法，请检查配置后重试: " + err.Error())
 	}
 	if cfg.store == nil || cfg.store.Path() == "" {
 		return nil, internalErr("KORE_STATE_DIR 未设置，无法保存插件配置")
@@ -129,13 +129,13 @@ func pingResult(cfg config) json.RawMessage {
 func decodeParams(raw json.RawMessage, target any) *pluginapi.Error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return invalid("缺少必填参数对象")
+		return invalid("缺少必填参数对象，请补充参数后重试")
 	}
 	if trimmed[0] != '{' {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	if err := json.Unmarshal(trimmed, target); err != nil {
-		return invalid("params 解析失败: " + err.Error())
+		return invalid("params 解析失败，请检查格式后重试: " + err.Error())
 	}
 	return nil
 }

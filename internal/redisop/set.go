@@ -34,7 +34,7 @@ func callSet(raw json.RawMessage, instances []InstanceConfig, exec Executor) (js
 	}
 	if p.Type != "" {
 		if _, ok := setTypes[p.Type]; !ok {
-			return nil, invalid("type=" + p.Type + " 非法：只允许 string / hash / list / set / zset，或省略以沿用键既有类型")
+			return nil, invalid("请检查类型 type=" + p.Type + " 非法：只允许 string / hash / list / set / zset，或省略以沿用键既有类型")
 		}
 	}
 	ttl, perr := validateWriteTTL(p.TTLs, "ttl_s")
@@ -42,7 +42,7 @@ func callSet(raw json.RawMessage, instances []InstanceConfig, exec Executor) (js
 		return nil, perr
 	}
 	if len(strings.TrimSpace(string(p.Value))) == 0 || string(p.Value) == "null" {
-		return nil, invalid("缺少 value：string 用字符串、hash 用 [{field,value}]、list/set 用字符串数组、zset 用 [{member,score}]")
+		return nil, invalid("缺少 value：string 用字符串、hash 用 [{field,value}]、list/set 用字符串数组、zset 用 [{member,score}]，请按上述格式填写 value")
 	}
 	// 类型显式给出时先在本地校验值形状/上限：错误不依赖是否连得上 Redis。
 	// 类型省略时必须先问服务端 TYPE，解析顺延到 Client.Set。
