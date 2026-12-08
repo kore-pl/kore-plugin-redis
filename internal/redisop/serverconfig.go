@@ -128,7 +128,7 @@ func decodeServerConfigPatch(raw json.RawMessage) (string, ServerConfigPatch, []
 			}
 			if _, ok := allowedMaxMemoryPolicies[text]; !ok {
 				return "", ServerConfigPatch{}, nil, invalid(
-					"maxmemory_policy=" + text + " 非法：只允许 volatile-lru / allkeys-lru / volatile-lfu / allkeys-lfu / " +
+					"请检查策略值，maxmemory_policy=" + text + " 非法：只允许 volatile-lru / allkeys-lru / volatile-lfu / allkeys-lfu / " +
 						"volatile-random / allkeys-random / volatile-ttl / noeviction")
 			}
 			patch.MaxMemoryPolicy = &text
@@ -161,7 +161,7 @@ func decodeServerConfigPatch(raw json.RawMessage) (string, ServerConfigPatch, []
 	}
 	if len(changed) == 0 {
 		return "", ServerConfigPatch{}, nil, invalid(
-			"至少提供一个要修改的参数：maxmemory / maxmemory_policy / timeout")
+			"至少提供一个要修改的参数：maxmemory / maxmemory_policy / timeout，请填写一项后重试")
 	}
 	return instanceName, patch, changed, nil
 }
