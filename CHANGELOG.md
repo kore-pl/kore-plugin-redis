@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.8.1] - 2026-12-24
+
+### 变更
+
+- 抬 `requires_kore` 上界至 `<0.3.0`，兼容内核 0.2.0；按 RELEASE.md §1 因 `info.json` 改变 dist sha 做 patch bump。
+
 ## v0.8.0 — 2026-12-04
 
 ### Feat / Redis 软件与实例生命周期（minor）

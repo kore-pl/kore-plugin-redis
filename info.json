@@ -1,7 +1,7 @@
 {
   "id": "redis",
   "name": "Redis 管理插件",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -91,7 +91,7 @@
     "redis.ttl"
   ],
   "triggers": [],
-  "requires_kore": ">=0.1.15 <0.2.0",
+  "requires_kore": ">=0.1.15 <0.3.0",
   "resources": {
     "memory_mb": 6,
     "cpu_quota": "15%",
@@ -103,7 +103,7 @@
     "data",
     "ops"
   ],
-  "size_bytes": 2956602,
+  "size_bytes": 2957331,
   "requires_root": true,
   "root_actions": [
     {
